@@ -92,7 +92,21 @@ async function initPostgresTables() {
             password_hash VARCHAR(255) NOT NULL,
             full_name VARCHAR(100) NOT NULL,
             role VARCHAR(20) NOT NULL DEFAULT 'Active User',
+            session_version INTEGER NOT NULL DEFAULT 0,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`,
+        'ALTER TABLE Users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0',
+        `CREATE TABLE IF NOT EXISTS EmailVerificationCodes (
+            email VARCHAR(254) PRIMARY KEY,
+            code_hash VARCHAR(64) NOT NULL,
+            expires_at BIGINT NOT NULL,
+            sent_at BIGINT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0
+        )`,
+        `CREATE TABLE IF NOT EXISTS PasswordResetTokens (
+            token_hash VARCHAR(64) PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            expires_at BIGINT NOT NULL
         )`,
         `CREATE TABLE IF NOT EXISTS Products (
             id SERIAL PRIMARY KEY,
@@ -196,8 +210,14 @@ async function initMssqlTables() {
                     password_hash NVARCHAR(255) NOT NULL,
                     full_name NVARCHAR(100) NOT NULL,
                     role NVARCHAR(20) DEFAULT 'Admin',
+                    session_version INT NOT NULL DEFAULT 0,
                     created_at DATETIME DEFAULT GETDATE()
                 );
+            END;
+
+            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('Users') AND name = 'session_version')
+            BEGIN
+                ALTER TABLE Users ADD session_version INT NOT NULL DEFAULT 0;
             END;
 
             IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('Users') AND name = 'gmail')
@@ -208,6 +228,26 @@ async function initMssqlTables() {
             IF NOT EXISTS (SELECT * FROM sys.indexes WHERE object_id = OBJECT_ID('Users') AND name = 'UX_Users_gmail')
             BEGIN
                 CREATE UNIQUE INDEX UX_Users_gmail ON Users(gmail) WHERE gmail IS NOT NULL;
+            END;
+
+            IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'PasswordResetTokens')
+            BEGIN
+                CREATE TABLE PasswordResetTokens (
+                    token_hash NVARCHAR(64) PRIMARY KEY,
+                    user_id INT NOT NULL,
+                    expires_at BIGINT NOT NULL
+                );
+            END;
+
+            IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'EmailVerificationCodes')
+            BEGIN
+                CREATE TABLE EmailVerificationCodes (
+                    email NVARCHAR(254) PRIMARY KEY,
+                    code_hash NVARCHAR(64) NOT NULL,
+                    expires_at BIGINT NOT NULL,
+                    sent_at BIGINT NOT NULL,
+                    attempts INT NOT NULL DEFAULT 0
+                );
             END;
 
             IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'Products')
@@ -351,6 +391,7 @@ function initSqliteDB() {
                     password_hash TEXT NOT NULL,
                     full_name TEXT NOT NULL,
                     role TEXT DEFAULT 'Admin',
+                    session_version INTEGER NOT NULL DEFAULT 0,
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 )`);
 
@@ -425,6 +466,7 @@ function initSqliteDB() {
                     }
 
                     const hasGmailColumn = columns.some(column => column.name === 'gmail');
+                    const hasSessionVersionColumn = columns.some(column => column.name === 'session_version');
                     const migrateStockHistoryColumns = () => {
                         sqliteDb.all('PRAGMA table_info(StockHistory)', (stockColumnsErr, stockColumns) => {
                             if (stockColumnsErr) {
@@ -440,7 +482,29 @@ function initSqliteDB() {
 
                             const addNextColumn = () => {
                                 if (missingColumns.length === 0) {
-                                    return resolve();
+                                    return sqliteDb.run(`CREATE TABLE IF NOT EXISTS PasswordResetTokens (
+                                        token_hash TEXT PRIMARY KEY,
+                                        user_id INTEGER NOT NULL,
+                                        expires_at INTEGER NOT NULL
+                                    )`, (tableErr) => {
+                                        if (tableErr) {
+                                            console.error('Error creating password reset token table:', tableErr.message);
+                                            return reject(tableErr);
+                                        }
+                                        sqliteDb.run(`CREATE TABLE IF NOT EXISTS EmailVerificationCodes (
+                                            email TEXT PRIMARY KEY,
+                                            code_hash TEXT NOT NULL,
+                                            expires_at INTEGER NOT NULL,
+                                            sent_at INTEGER NOT NULL,
+                                            attempts INTEGER NOT NULL DEFAULT 0
+                                        )`, (verificationTableErr) => {
+                                            if (verificationTableErr) {
+                                                console.error('Error creating email verification code table:', verificationTableErr.message);
+                                                return reject(verificationTableErr);
+                                            }
+                                            resolve();
+                                        });
+                                    });
                                 }
                                 const [name, type] = missingColumns.shift();
                                 sqliteDb.run(`ALTER TABLE StockHistory ADD COLUMN ${name} ${type}`, alterErr => {
@@ -467,16 +531,32 @@ function initSqliteDB() {
                             }
                         );
                     };
+                    const ensureSessionVersionColumn = () => {
+                        if (hasSessionVersionColumn) {
+                            return createGmailIndex();
+                        }
+
+                        sqliteDb.run(
+                            'ALTER TABLE Users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0',
+                            (alterErr) => {
+                                if (alterErr) {
+                                    console.error('Error adding session version to Users table:', alterErr.message);
+                                    return reject(alterErr);
+                                }
+                                createGmailIndex();
+                            }
+                        );
+                    };
 
                     if (hasGmailColumn) {
-                        createGmailIndex();
+                        ensureSessionVersionColumn();
                     } else {
                         sqliteDb.run('ALTER TABLE Users ADD COLUMN gmail TEXT', (alterErr) => {
                             if (alterErr) {
                                 console.error('Error adding Gmail column to Users table:', alterErr.message);
                                 return reject(alterErr);
                             }
-                            createGmailIndex();
+                            ensureSessionVersionColumn();
                         });
                     }
                 });

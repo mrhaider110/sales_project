@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sensometric-shell-v3';
+const CACHE_NAME = 'sensometric-shell-v7';
 const STATIC_PATHS = new Set([
     '/index.html',
     '/styles.css',

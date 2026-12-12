@@ -40,11 +40,54 @@ function escapeHtml(str) {
 
 // Initial Load Handler
 document.addEventListener('DOMContentLoaded', () => {
+    const bottomNavigation = document.getElementById('bottomNavigation');
+    if (bottomNavigation && bottomNavigation.parentElement !== document.body) {
+        document.body.appendChild(bottomNavigation);
+    }
+
     initTheme();
+    setup3DDepth();
     setupEventListeners();
     setupInstallExperience();
     checkAuth();
 });
+
+function setup3DDepth() {
+    if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        return;
+    }
+
+    const selectors = [
+        '.auth-card',
+        '.top-header',
+        '.metric-kpi-card',
+        '.accordion-card',
+        '.monthly-audit-panel',
+        '.audit-summary-card',
+        '.modal-card'
+    ];
+
+    document.querySelectorAll(selectors.join(',')).forEach(card => {
+        card.classList.add('depth-card');
+
+        card.addEventListener('pointermove', event => {
+            if (event.pointerType === 'touch') return;
+
+            const rect = card.getBoundingClientRect();
+            const x = (event.clientX - rect.left) / rect.width;
+            const y = (event.clientY - rect.top) / rect.height;
+            const rotateY = (x - 0.5) * 1.4;
+            const rotateX = (0.5 - y) * 1.4;
+
+            card.style.transform = `perspective(1200px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) translateY(-1px)`;
+        });
+
+        card.addEventListener('pointerleave', () => {
+            card.style.transform = '';
+        });
+    });
+}
 
 let deferredInstallPrompt = null;
 
@@ -136,59 +179,19 @@ function updateThemeIcon() {
 
 // Event Listeners setup
 function setupEventListeners() {
-    const mobileNav = document.getElementById('mobileNavigation');
-    const mobileNavBackdrop = document.getElementById('mobileNavBackdrop');
-    const mobileMenuToggle = document.getElementById('mobileMenuToggle');
-    const mobileViewport = window.matchMedia('(max-width: 768px)');
-
-    const setMobileNavOpen = (isOpen, restoreFocus = false) => {
-        const shouldOpen = isOpen && mobileViewport.matches;
-        mainApp.classList.toggle('mobile-nav-open', shouldOpen);
-        document.body.classList.toggle('mobile-nav-open', shouldOpen);
-        mobileMenuToggle?.setAttribute('aria-expanded', String(shouldOpen));
-        mobileNav?.setAttribute('aria-hidden', String(mobileViewport.matches && !shouldOpen));
-        mobileNavBackdrop?.setAttribute('aria-hidden', String(!shouldOpen));
-
-        if (shouldOpen) {
-            mobileNav?.querySelector('.nav-item.active')?.focus({ preventScroll: true });
-        } else if (restoreFocus && mobileViewport.matches) {
-            mobileMenuToggle?.focus({ preventScroll: true });
-        }
-    };
-
-    setMobileNavOpen(false);
-
-    mobileMenuToggle?.addEventListener('click', () => {
-        setMobileNavOpen(!mainApp.classList.contains('mobile-nav-open'));
-    });
-
-    mobileNavBackdrop?.addEventListener('click', () => setMobileNavOpen(false, true));
-
-    document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && mainApp.classList.contains('mobile-nav-open')) {
-            setMobileNavOpen(false, true);
-        }
-    });
-
-    mobileViewport.addEventListener('change', (event) => {
-        if (!event.matches) {
-            setMobileNavOpen(false);
-        } else {
-            mobileNav?.setAttribute('aria-hidden', 'true');
-            mobileMenuToggle?.setAttribute('aria-expanded', 'false');
-            mobileNavBackdrop?.setAttribute('aria-hidden', 'true');
-        }
-    });
-
     // Auth Form Toggle
     document.getElementById('showRegisterBtn')?.addEventListener('click', () => {
         document.getElementById('loginForm').classList.add('hidden');
+        document.getElementById('forgotPasswordForm').classList.add('hidden');
+        document.getElementById('resetPasswordForm').classList.add('hidden');
         document.getElementById('registerForm').classList.remove('hidden');
         document.getElementById('authSubtitle').innerText = 'Sales and Distribution';
     });
 
     document.getElementById('showLoginBtn')?.addEventListener('click', () => {
         document.getElementById('registerForm').classList.add('hidden');
+        document.getElementById('forgotPasswordForm').classList.add('hidden');
+        document.getElementById('resetPasswordForm').classList.add('hidden');
         document.getElementById('loginForm').classList.remove('hidden');
         document.getElementById('authSubtitle').innerText = 'Sales and Distribution';
     });
@@ -196,13 +199,45 @@ function setupEventListeners() {
     // Login & Register Form Submission
     document.getElementById('loginForm')?.addEventListener('submit', handleLogin);
     document.getElementById('registerForm')?.addEventListener('submit', handleRegister);
+    document.getElementById('sendRegistrationCodeBtn')?.addEventListener('click', sendRegistrationCode);
+    document.getElementById('regGmail')?.addEventListener('input', () => {
+        document.getElementById('regVerificationCode').value = '';
+        document.getElementById('registrationCodeStatus').textContent =
+            'A 6-digit verification code will be sent to this Gmail.';
+    });
+    document.getElementById('forgotPasswordForm')?.addEventListener('submit', handleForgotPassword);
+    document.getElementById('resetPasswordForm')?.addEventListener('submit', handleResetPassword);
+
+    document.getElementById('showForgotPasswordBtn')?.addEventListener('click', () => {
+        document.getElementById('loginForm').classList.add('hidden');
+        document.getElementById('registerForm').classList.add('hidden');
+        document.getElementById('resetPasswordForm').classList.add('hidden');
+        document.getElementById('forgotPasswordForm').classList.remove('hidden');
+    });
+
+    document.getElementById('forgotBackToLoginBtn')?.addEventListener('click', () => {
+        document.getElementById('forgotPasswordForm').classList.add('hidden');
+        document.getElementById('loginForm').classList.remove('hidden');
+    });
+
+    document.getElementById('resetBackToLoginBtn')?.addEventListener('click', () => {
+        document.getElementById('resetPasswordForm').classList.add('hidden');
+        document.getElementById('loginForm').classList.remove('hidden');
+        window.history.replaceState({}, document.title, window.location.pathname);
+    });
+
+    const resetToken = new URLSearchParams(window.location.search).get('resetToken');
+    if (resetToken) {
+        document.getElementById('loginForm').classList.add('hidden');
+        document.getElementById('registerForm').classList.add('hidden');
+        document.getElementById('forgotPasswordForm').classList.add('hidden');
+        document.getElementById('resetPasswordForm').classList.remove('hidden');
+        document.getElementById('resetToken').value = resetToken;
+        document.getElementById('authSubtitle').innerText = 'Choose a new password';
+    }
 
     // Logout
     document.getElementById('logoutBtn')?.addEventListener('click', handleLogout);
-    document.getElementById('mobileLogoutBtn')?.addEventListener('click', () => {
-        setMobileNavOpen(false);
-        handleLogout();
-    });
 
     // Theme Toggle
     document.getElementById('themeToggleBtn')?.addEventListener('click', () => {
@@ -213,13 +248,39 @@ function setupEventListeners() {
         updateThemeIcon();
     });
 
-    // Liquid Glass Sidebar Navigation Click Handler
-    document.querySelectorAll('.liquid-glass-dock .nav-item').forEach(btn => {
+    // Floating bottom navigation
+    const bottomNavigation = document.getElementById('bottomNavigation');
+    const bottomNavIndicator = bottomNavigation?.querySelector('.bottom-nav-indicator');
+    const navItems = Array.from(bottomNavigation?.querySelectorAll('.bottom-nav-item') || []);
+
+    const setActiveBottomNavItem = (activeItem) => {
+        navItems.forEach(item => {
+            const isActive = item === activeItem;
+            item.classList.toggle('active', isActive);
+            if (isActive) {
+                item.setAttribute('aria-current', 'page');
+            } else {
+                item.removeAttribute('aria-current');
+            }
+        });
+
+        const activeIndex = navItems.indexOf(activeItem);
+        const activePosition = ((activeIndex + 0.5) / navItems.length) * 100;
+        bottomNavigation.style.setProperty('--active-nav-position', `${activePosition}%`);
+        bottomNavIndicator.replaceChildren(activeItem.querySelector('svg').cloneNode(true));
+        state.activeTab = activeItem.dataset.tab;
+    };
+
+    const initialNavItem = navItems.find(item => item.dataset.tab === state.activeTab) || navItems[0];
+    if (initialNavItem) {
+        setActiveBottomNavItem(initialNavItem);
+    }
+
+    navItems.forEach(btn => {
         btn.addEventListener('click', () => {
             const targetAccordionId = btn.getAttribute('data-target');
 
-            document.querySelectorAll('.liquid-glass-dock .nav-item').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
+            setActiveBottomNavItem(btn);
 
             if (targetAccordionId) {
                 // Collapse all other accordions to simulate tab switching
@@ -241,26 +302,6 @@ function setupEventListeners() {
                 }
             }
 
-            if (mobileViewport.matches) {
-                setMobileNavOpen(false, true);
-            }
-        });
-    });
-
-    // Sidebar Search Input
-    document.getElementById('sidebarSearch')?.addEventListener('input', (e) => {
-        const query = e.target.value.toLowerCase();
-        document.querySelectorAll('.liquid-glass-dock .nav-item').forEach(item => {
-            item.classList.toggle('search-hidden', Boolean(query) && !item.innerText.toLowerCase().includes(query));
-        });
-
-        document.querySelectorAll('.accordion-card').forEach(card => {
-            const text = card.innerText.toLowerCase();
-            if (!query || text.includes(query)) {
-                card.style.display = 'block';
-            } else {
-                card.style.display = 'none';
-            }
         });
     });
 
@@ -295,9 +336,30 @@ function setupEventListeners() {
     // Order History Filter & Refresh
     document.getElementById('historySearch')?.addEventListener('input', renderOrderHistory);
     document.getElementById('historyStatusFilter')?.addEventListener('change', renderOrderHistory);
+    document.getElementById('historyGstFilter')?.addEventListener('change', renderOrderHistory);
+    ['historyStartDate', 'historyEndDate'].forEach(id => {
+        document.getElementById(id)?.addEventListener('change', renderOrderHistory);
+    });
     document.getElementById('refreshOrdersBtn')?.addEventListener('click', () => {
         fetchOrderHistory();
         fetchDashboardStats();
+    });
+
+    document.getElementById('openPrintSelectionBtn')?.addEventListener('click', () => {
+        const printSectionSelect = document.getElementById('printSectionSelect');
+        if (printSectionSelect) printSectionSelect.value = '';
+        openModal('printSelectionModal');
+        printSectionSelect?.focus();
+    });
+    document.getElementById('confirmPrintBtn')?.addEventListener('click', () => {
+        const sectionId = document.getElementById('printSectionSelect')?.value || '';
+        if (!sectionId) {
+            showToast('Choose a section to print.', 'warning');
+            return;
+        }
+
+        closeModal('printSelectionModal');
+        printSection(sectionId);
     });
 
     // Stock History Live Filters
@@ -306,15 +368,13 @@ function setupEventListeners() {
     document.getElementById('stockHistoryStatusFilter')?.addEventListener('change', renderStockHistoryTable);
     document.getElementById('refreshStockHistoryBtn')?.addEventListener('click', fetchStockHistory);
 
-    // Export Buttons
+    // Export and print controls
     document.getElementById('exportExcelBtn')?.addEventListener('click', exportToExcel);
-    document.getElementById('exportCsvBtn')?.addEventListener('click', exportToExcel);
     const now = new Date();
     document.getElementById('auditMonth').value =
         `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     document.getElementById('generateMonthlyAuditBtn')?.addEventListener('click', generateMonthlyAudit);
     document.getElementById('downloadMonthlyAuditBtn')?.addEventListener('click', downloadMonthlyAudit);
-    document.getElementById('printMonthlyAuditBtn')?.addEventListener('click', printMonthlyAudit);
 }
 
 // ----------------------------------------------------
@@ -406,6 +466,16 @@ function isTokenExpired(token) {
 }
 
 function checkAuth() {
+    if (new URLSearchParams(window.location.search).has('resetToken')) {
+        state.token = null;
+        state.user = null;
+        localStorage.removeItem('sh_token');
+        localStorage.removeItem('sh_user');
+        authContainer.classList.remove('hidden');
+        mainApp.classList.add('hidden');
+        return;
+    }
+
     if (state.token && state.user) {
         if (isTokenExpired(state.token)) {
             handleLogout(false);
@@ -415,33 +485,17 @@ function checkAuth() {
 
         authContainer.classList.add('hidden');
         mainApp.classList.remove('hidden');
+        state.activeTab = 'createOrder';
 
-        const displayName = state.user.fullName || state.user.username || 'User';
-        const displayRole = state.user.role || 'Active User';
+        requestAnimationFrame(() => {
+            window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+            document.querySelector('.main-content')?.scrollTo({ top: 0, left: 0, behavior: 'auto' });
 
-        if (document.getElementById('userDisplayName')) {
-            document.getElementById('userDisplayName').innerText = displayName;
-        }
-        if (document.getElementById('userRole')) {
-            document.getElementById('userRole').innerText = displayRole;
-        }
-
-        const avatarEl = document.querySelector('.user-avatar');
-        if (avatarEl) {
-            const initials = displayName
-                .split(' ')
-                .filter(Boolean)
-                .map(n => n[0])
-                .join('')
-                .substring(0, 2)
-                .toUpperCase() || 'U';
-            const initialsEl = avatarEl.querySelector('.user-avatar-initials');
-            if (initialsEl) {
-                initialsEl.innerText = initials;
-            } else {
-                avatarEl.innerText = initials;
-            }
-        }
+            const createOrderNavItem = document.querySelector(
+                '#bottomNavigation .bottom-nav-item[data-tab="createOrder"]'
+            );
+            createOrderNavItem?.click();
+        });
 
         // Fetch initial data for this specific user account
         fetchDashboardStats();
@@ -519,12 +573,13 @@ async function handleRegister(e) {
     const gmail = document.getElementById('regGmail').value.trim();
     const username = document.getElementById('regUsername').value.trim();
     const password = document.getElementById('regPassword').value;
+    const verificationCode = document.getElementById('regVerificationCode').value.trim();
 
     try {
         const res = await fetch('/api/auth/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ fullName, gmail, username, password })
+            body: JSON.stringify({ fullName, gmail, username, password, verificationCode })
         });
         const data = await res.json();
 
@@ -534,11 +589,113 @@ async function handleRegister(e) {
             document.getElementById('loginForm').classList.remove('hidden');
             document.getElementById('loginUsername').value = username;
             document.getElementById('loginPassword').value = '';
+            document.getElementById('registerForm').reset();
+            document.getElementById('registrationCodeStatus').textContent =
+                'A 6-digit verification code will be sent to this Gmail.';
         } else {
             showToast(data.message, 'error');
         }
     } catch (err) {
         showToast('Error registering user.', 'error');
+    }
+}
+
+async function sendRegistrationCode() {
+    const gmailInput = document.getElementById('regGmail');
+    const gmail = gmailInput.value.trim();
+    const status = document.getElementById('registrationCodeStatus');
+    const button = document.getElementById('sendRegistrationCodeBtn');
+
+    if (!gmailInput.reportValidity()) {
+        return;
+    }
+    if (!/^[^\s@]+@gmail\.com$/i.test(gmail)) {
+        status.textContent = 'Enter a valid @gmail.com address to receive a code.';
+        showToast(status.textContent, 'error');
+        return;
+    }
+
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    try {
+        const res = await fetch('/api/auth/send-registration-code', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ gmail })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            status.textContent = data.message || 'Unable to send a verification code.';
+            showToast(status.textContent, 'error');
+            return;
+        }
+
+        document.getElementById('regVerificationCode').value = '';
+        status.textContent = `Code sent to ${gmail}. Check your inbox or spam folder; it expires in 10 minutes.`;
+        showToast('Verification code sent. Check your Gmail inbox.', 'success');
+    } catch (err) {
+        status.textContent = 'Connection error while sending the verification code.';
+        showToast(status.textContent, 'error');
+    } finally {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+    }
+}
+
+async function handleForgotPassword(e) {
+    e.preventDefault();
+    const gmail = document.getElementById('forgotGmail').value.trim();
+
+    try {
+        const res = await fetch('/api/auth/forgot-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ gmail })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showToast(data.message || 'Unable to send a password reset email.', 'error');
+            return;
+        }
+
+        showToast(data.message, 'success');
+        document.getElementById('forgotPasswordForm').reset();
+    } catch (err) {
+        showToast('Connection error while requesting a password reset.', 'error');
+    }
+}
+
+async function handleResetPassword(e) {
+    e.preventDefault();
+    const token = document.getElementById('resetToken').value;
+    const password = document.getElementById('resetPassword').value;
+    const confirmPassword = document.getElementById('resetPasswordConfirm').value;
+
+    if (password !== confirmPassword) {
+        showToast('The passwords do not match.', 'error');
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/auth/reset-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token, password })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showToast(data.message || 'Unable to reset the password.', 'error');
+            return;
+        }
+
+        document.getElementById('resetPasswordForm').reset();
+        document.getElementById('resetPasswordForm').classList.add('hidden');
+        document.getElementById('loginForm').classList.remove('hidden');
+        document.getElementById('authSubtitle').innerText = 'Sales and Distribution';
+        window.history.replaceState({}, document.title, window.location.pathname);
+        showToast(data.message, 'success');
+    } catch (err) {
+        showToast('Connection error while resetting the password.', 'error');
     }
 }
 
@@ -733,7 +890,7 @@ function renderInventoryTable() {
                     </div>
                 </td>
                 <td>${statusBadge}</td>
-                <td>
+                <td class="no-print">
                     <button class="btn btn-outline-sm" onclick="openStockModal(${p.id})" title="Adjust Stock">
                         <i class="fa-solid fa-arrows-rotate"></i> Stock
                     </button>
@@ -981,7 +1138,7 @@ function renderOrderCart() {
             <td>${item.quantity}</td>
             <td>Rs.${item.unitPrice.toFixed(2)}</td>
             <td>Rs.${(item.quantity * item.unitPrice).toFixed(2)}</td>
-            <td>
+            <td class="no-print">
                 <button type="button" class="btn-outline-sm text-danger" data-remove-cart-item="${index}" aria-label="Remove ${escapeHtml(item.productName)}">
                     <i class="fa-solid fa-trash"></i>
                 </button>
@@ -1092,28 +1249,28 @@ function renderOrderHistory() {
     const tbody = document.getElementById('orderHistoryTableBody');
     if (!tbody) return;
 
-    const searchTerm = (document.getElementById('historySearch')?.value || '').toLowerCase();
-    const statusFilter = document.getElementById('historyStatusFilter')?.value || '';
-
-    const filtered = state.orders.filter(o => {
-        const matchSearch = o.order_number.toLowerCase().includes(searchTerm) ||
-                            (o.customer_name || '').toLowerCase().includes(searchTerm) ||
-                            (o.product_name || '').toLowerCase().includes(searchTerm) ||
-                            (o.customer_phone || '').toLowerCase().includes(searchTerm);
-        const matchStatus = !statusFilter || (o.payment_status || 'Paid') === statusFilter;
-        return matchSearch && matchStatus;
+    const filtered = getFilteredOrders({
+        searchTerm: document.getElementById('historySearch')?.value || '',
+        statusFilter: document.getElementById('historyStatusFilter')?.value || '',
+        gstFilter: document.getElementById('historyGstFilter')?.value || '',
+        startDate: document.getElementById('historyStartDate')?.value || '',
+        endDate: document.getElementById('historyEndDate')?.value || ''
     });
 
     if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" class="text-center">No sales orders found.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center">No sales orders found.</td></tr>';
         return;
     }
 
     tbody.innerHTML = filtered.map(o => {
         const isUdhaar = (o.payment_status || 'Paid').toLowerCase().includes('udhaar') || (o.payment_status || '').toLowerCase().includes('credit');
+        const gstApplied = Number(o.tax_amount || 0) > 0;
         const statusBadge = isUdhaar 
             ? `<span class="badge badge-udhaar"><i class="fa-solid fa-clock"></i> Credit (Udhaar)</span>`
             : `<span class="badge badge-paid"><i class="fa-solid fa-check"></i> Paid</span>`;
+        const gstBadge = gstApplied
+            ? '<span class="badge badge-gst">GST</span>'
+            : '<span class="badge badge-non-gst">Non-GST</span>';
 
         const productName = o.product_name || (o.items && o.items[0] ? o.items[0].product_name : `Order #${o.order_number}`);
         const pricePerItem = o.item_price || (o.items && o.items[0] ? o.items[0].unit_price : o.total_amount);
@@ -1127,8 +1284,9 @@ function renderOrderHistory() {
                 <td>Rs.${parseFloat(pricePerItem).toFixed(2)}</td>
                 <td>${qty}</td>
                 <td><strong>Rs.${parseFloat(o.net_amount).toFixed(2)}</strong></td>
+                <td>${gstBadge}</td>
                 <td>${statusBadge}</td>
-                <td>
+                <td class="no-print">
                     <button class="btn btn-outline-sm" onclick="showInvoiceReceipt(${o.id})" title="View Invoice">
                         <i class="fa-solid fa-file-invoice-dollar"></i> Invoice
                     </button>
@@ -1144,6 +1302,32 @@ function renderOrderHistory() {
             </tr>
         `;
     }).join('');
+}
+
+function getFilteredOrders({ searchTerm = '', statusFilter = '', gstFilter = '', startDate = '', endDate = '' } = {}) {
+    const normalizedSearch = searchTerm.toLowerCase();
+
+    return state.orders.filter(order => {
+        const orderStatus = (order.payment_status || 'Paid').toLowerCase();
+        const normalizedStatus = orderStatus.includes('credit') || orderStatus.includes('udhaar') ? 'Udhaar' : 'Paid';
+        const gstApplied = Number(order.tax_amount || 0) > 0;
+        const createdAt = new Date(order.created_at);
+        const localDate = Number.isNaN(createdAt.getTime())
+            ? ''
+            : `${createdAt.getFullYear()}-${String(createdAt.getMonth() + 1).padStart(2, '0')}-${String(createdAt.getDate()).padStart(2, '0')}`;
+        const searchableText = [
+            order.order_number,
+            order.customer_name,
+            order.product_name,
+            order.customer_phone
+        ].join(' ').toLowerCase();
+
+        return (!normalizedSearch || searchableText.includes(normalizedSearch)) &&
+            (!statusFilter || statusFilter === 'ALL' || normalizedStatus === statusFilter) &&
+            (!gstFilter || (gstFilter === 'gst' ? gstApplied : !gstApplied)) &&
+            (!startDate || (localDate && localDate >= startDate)) &&
+            (!endDate || (localDate && localDate <= endDate));
+    });
 }
 
 async function markOrderAsPaid(orderId) {
@@ -1211,28 +1395,35 @@ async function showInvoiceReceipt(orderId) {
             const isUdhaar = (order.payment_status || 'Paid').toLowerCase().includes('udhaar') || (order.payment_status || '').toLowerCase().includes('credit');
 
             container.innerHTML = `
-                <div class="invoice-header-box">
-                    <h2>SENSOMETRIC SPECIALITIES</h2>
-                    <p style="font-weight: 700; color: #475569; font-size: 14px; margin-top: 4px;">Sales and Distribution</p>
+                <div class="invoice-heading">
+                    <div class="invoice-brand">
+                        <img src="/sensometric-logo.png?v=2" alt="" class="invoice-brand-logo">
+                        <div>
+                            <h2>SENSOMETRIC SPECIALITIES</h2>
+                            <p>Sales and Distribution</p>
+                        </div>
+                    </div>
+                    <div class="invoice-type">
+                        <span>INVOICE</span>
+                        <strong>Tax Invoice</strong>
+                    </div>
                 </div>
 
-                <div class="invoice-meta-grid">
-                    <div>
-                        <p><strong>Order #:</strong> ${order.order_number}</p>
-                        <p><strong>Date:</strong> ${new Date(order.created_at).toLocaleString()}</p>
-                        <p><strong>Payment Method:</strong> ${order.payment_method}</p>
-                    </div>
-                    <div>
-                        <p><strong>Customer Name:</strong> ${escapeHtml(order.customer_name)}</p>
-                        <p><strong>Phone:</strong> ${escapeHtml(order.customer_phone || 'N/A')}</p>
-                        <p><strong>Email:</strong> ${escapeHtml(order.customer_email || 'N/A')}</p>
-                        <p><strong>Delivery Address:</strong> ${escapeHtml(order.delivery_address || 'N/A')}</p>
-                        <p><strong>Payment Status:</strong> 
-                            <strong style="color: ${isUdhaar ? '#d97706' : '#059669'};">
-                                ${isUdhaar ? 'CREDIT (UDHAAR)' : 'PAID IN FULL'}
-                            </strong>
-                        </p>
-                    </div>
+                <div class="invoice-details-grid">
+                    <section class="invoice-detail-card">
+                        <h3>Bill To</h3>
+                        <p class="invoice-customer-name">${escapeHtml(order.customer_name || 'Customer')}</p>
+                        <p><span>Phone</span><strong>${escapeHtml(order.customer_phone || 'N/A')}</strong></p>
+                        <p><span>Email</span><strong>${escapeHtml(order.customer_email || 'N/A')}</strong></p>
+                        <p><span>Delivery address</span><strong>${escapeHtml(order.delivery_address || 'N/A')}</strong></p>
+                    </section>
+                    <section class="invoice-detail-card">
+                        <h3>Invoice Details</h3>
+                        <p><span>Invoice no.</span><strong>${escapeHtml(order.order_number || 'N/A')}</strong></p>
+                        <p><span>Issued</span><strong>${escapeHtml(new Date(order.created_at).toLocaleString())}</strong></p>
+                        <p><span>Payment method</span><strong>${escapeHtml(order.payment_method || 'N/A')}</strong></p>
+                        <p><span>Payment status</span><strong class="invoice-payment-status ${isUdhaar ? 'is-credit' : 'is-paid'}">${isUdhaar ? 'Credit (Udhaar)' : 'Paid in full'}</strong></p>
+                    </section>
                 </div>
 
                 <div class="invoice-table-wrap">
@@ -1249,11 +1440,11 @@ async function showInvoiceReceipt(orderId) {
                         <tbody>
                             ${items.map((item, idx) => `
                                 <tr>
-                                    <td>${idx + 1}</td>
-                                    <td><strong>${escapeHtml(item.product_name)}</strong></td>
-                                    <td>${item.quantity}</td>
-                                    <td>Rs.${parseFloat(item.unit_price).toFixed(2)}</td>
-                                    <td>Rs.${parseFloat(item.subtotal).toFixed(2)}</td>
+                                    <td data-label="#">${idx + 1}</td>
+                                    <td data-label="Item"><strong>${escapeHtml(item.product_name)}</strong></td>
+                                    <td data-label="Qty">${escapeHtml(item.quantity)}</td>
+                                    <td data-label="Unit price">Rs.${parseFloat(item.unit_price).toFixed(2)}</td>
+                                    <td data-label="Subtotal">Rs.${parseFloat(item.subtotal).toFixed(2)}</td>
                                 </tr>
                             `).join('')}
                         </tbody>
@@ -1261,22 +1452,22 @@ async function showInvoiceReceipt(orderId) {
                 </div>
 
                 <div class="invoice-totals-box">
-                    <div class="flex-between"><span>Items Subtotal:</span> <span>Rs.${subtotal.toFixed(2)}</span></div>
+                    <div class="invoice-total-row"><span>Items subtotal</span><strong>Rs.${subtotal.toFixed(2)}</strong></div>
                     ${taxAmount > 0 ? `
-                        <div class="flex-between"><span>CGST (9%):</span> <span>Rs.${(taxAmount / 2).toFixed(2)}</span></div>
-                        <div class="flex-between"><span>SGST (9%):</span> <span>Rs.${(taxAmount / 2).toFixed(2)}</span></div>
-                        <div class="flex-between" style="font-weight: 700;"><span>Total GST (18%):</span> <span>Rs.${taxAmount.toFixed(2)}</span></div>
-                    ` : '<div class="flex-between"><span>GST (0%):</span> <span>Rs.0.00</span></div>'}
-                    ${discount > 0 ? `<div class="flex-between"><span>Discount:</span> <span>-Rs.${discount.toFixed(2)}</span></div>` : ''}
-                    <hr style="margin: 4px 0; border: none; border-top: 1px dashed #cbd5e1;">
-                    <div class="flex-between" style="font-size: 16px; font-weight: 800; color: #0f172a;">
-                        <span>Grand Total Payable:</span> <span>Rs.${netAmount.toFixed(2)}</span>
+                        <div class="invoice-total-row"><span>CGST (9%)</span><strong>Rs.${(taxAmount / 2).toFixed(2)}</strong></div>
+                        <div class="invoice-total-row"><span>SGST (9%)</span><strong>Rs.${(taxAmount / 2).toFixed(2)}</strong></div>
+                        <div class="invoice-total-row invoice-tax-total"><span>Total GST (18%)</span><strong>Rs.${taxAmount.toFixed(2)}</strong></div>
+                    ` : '<div class="invoice-total-row"><span>GST (0%)</span><strong>Rs.0.00</strong></div>'}
+                    ${discount > 0 ? `<div class="invoice-total-row"><span>Discount</span><strong>-Rs.${discount.toFixed(2)}</strong></div>` : ''}
+                    <div class="invoice-grand-total">
+                        <span>Grand total</span>
+                        <strong>Rs.${netAmount.toFixed(2)}</strong>
                     </div>
                 </div>
 
-                <div style="clear: both;"></div>
-                <div style="margin-top: 24px; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 12px; font-size: 11px; color: #64748b;">
-                    Thank you for choosing Sensometric Specialities! Computer generated Sales and Distribution invoice.
+                <div class="invoice-footer">
+                    <strong>Thank you for your business.</strong>
+                    <span>This is a computer-generated invoice.</span>
                 </div>
             `;
 
@@ -1364,7 +1555,7 @@ function renderStockHistoryTable() {
                 <td><span class="badge ${typeBadgeClass}">${escapeHtml(h.change_type)}</span></td>
                 <td>${escapeHtml(h.notes || '-')}</td>
                 <td><small>${new Date(h.created_at).toLocaleString()}</small></td>
-                <td>
+                <td class="no-print">
                     <button class="btn btn-outline-sm text-danger" onclick="deleteStockHistoryEntry(${h.id})" title="Delete Log Entry">
                         <i class="fa-solid fa-trash"></i> Delete
                     </button>
@@ -1401,7 +1592,7 @@ async function generateMonthlyAudit() {
     const message = document.getElementById('monthlyAuditMessage');
     const results = document.getElementById('monthlyAuditResults');
     const downloadButton = document.getElementById('downloadMonthlyAuditBtn');
-    const printButton = document.getElementById('printMonthlyAuditBtn');
+    const printOption = document.getElementById('printMonthlyAuditOption');
 
     if (!month) {
         showToast('Choose a month to generate the audit report.', 'warning');
@@ -1411,7 +1602,8 @@ async function generateMonthlyAudit() {
     state.monthlyAudit = null;
     results.classList.add('hidden');
     downloadButton.disabled = true;
-    printButton.disabled = true;
+    printOption.disabled = true;
+    printOption.textContent = 'Monthly Audit (generate first)';
     message.textContent = 'Generating monthly audit...';
 
     try {
@@ -1430,13 +1622,15 @@ async function generateMonthlyAudit() {
         renderMonthlyAudit(data.report);
         results.classList.remove('hidden');
         downloadButton.disabled = false;
-        printButton.disabled = false;
+        printOption.disabled = false;
+        printOption.textContent = 'Monthly Audit';
         message.textContent = `Audit report generated for ${formatAuditMonth(month)}.`;
     } catch (err) {
         message.textContent = 'Connection error while generating the monthly audit report.';
         showToast(message.textContent, 'error');
     }
 }
+
 
 function formatAuditMoney(value) {
     return `Rs.${Number(value || 0).toLocaleString(undefined, {
@@ -1594,13 +1788,31 @@ function downloadMonthlyAudit() {
     URL.revokeObjectURL(url);
 }
 
-function printMonthlyAudit() {
-    if (!state.monthlyAudit) return;
-    document.body.classList.add('print-monthly-audit');
+function printSection(sectionId) {
+    const section = document.getElementById(sectionId);
+    if (!section || !section.classList.contains('accordion-card')) {
+        showToast('This section is not available to print.', 'error');
+        return;
+    }
+
+    document.querySelectorAll('.print-active-section').forEach(activeSection => {
+        activeSection.classList.remove('print-active-section');
+    });
+    section.classList.add('print-active-section');
+    document.body.classList.add('printing-section');
+
+    const cleanup = () => {
+        section.classList.remove('print-active-section');
+        document.body.classList.remove('printing-section');
+    };
+    window.addEventListener('afterprint', cleanup, { once: true });
+
     try {
         window.print();
-    } finally {
-        document.body.classList.remove('print-monthly-audit');
+    } catch (error) {
+        cleanup();
+        console.error('Unable to print the selected section:', error);
+        showToast('The print dialog could not be opened.', 'error');
     }
 }
 
@@ -1608,42 +1820,48 @@ function printMonthlyAudit() {
 // EXPORT TO EXCEL / CSV helper
 // ----------------------------------------------------
 function exportToExcel() {
-    if (!state.orders || state.orders.length === 0) {
-        showToast('No sales data available to export.', 'warning');
+    const orders = getFilteredOrders({
+        searchTerm: document.getElementById('historySearch')?.value || '',
+        statusFilter: document.getElementById('historyStatusFilter')?.value || '',
+        gstFilter: document.getElementById('historyGstFilter')?.value || '',
+        startDate: document.getElementById('historyStartDate')?.value || '',
+        endDate: document.getElementById('historyEndDate')?.value || ''
+    });
+
+    if (orders.length === 0) {
+        showToast('No orders match the current history filters.', 'warning');
         return;
     }
 
-    let csvContent = "data:text/csv;charset=utf-8,";
-    csvContent += "Order Number,Customer Name,Phone,Email,Delivery Address,Product Name,Payment Method,Payment Status,Subtotal (Rs),GST Tax 18% (Rs),Net Amount (Rs),Date\n";
-
-    state.orders.forEach(o => {
-        const productName = o.product_name || (o.items && o.items[0] ? o.items[0].product_name : 'Product');
-        const row = [
-            `"${o.order_number}"`,
-            `"${(o.customer_name || '').replace(/"/g, '""')}"`,
-            `"${(o.customer_phone || '').replace(/"/g, '""')}"`,
-            `"${(o.customer_email || '').replace(/"/g, '""')}"`,
-            `"${(o.delivery_address || '').replace(/"/g, '""')}"`,
-            `"${productName.replace(/"/g, '""')}"`,
-            `"${o.payment_method}"`,
-            `"${o.payment_status || 'Paid'}"`,
-            o.total_amount,
-            o.tax_amount || 0,
-            o.net_amount,
-            `"${new Date(o.created_at).toLocaleString()}"`
-        ].join(",");
-        csvContent += row + "\n";
-    });
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `sensometric_sales_report_${Date.now()}.csv`);
+    const rows = [
+        ['Order Number', 'Customer Name', 'Phone', 'Email', 'Delivery Address', 'Product Name', 'Payment Method', 'Payment Status', 'Subtotal (Rs)', 'GST Tax (Rs)', 'Net Amount (Rs)', 'Date'],
+        ...orders.map(order => [
+            order.order_number,
+            order.customer_name,
+            order.customer_phone,
+            order.customer_email,
+            order.delivery_address,
+            order.product_name || (order.items && order.items[0] ? order.items[0].product_name : 'Product'),
+            order.payment_method,
+            order.payment_status || 'Paid',
+            order.total_amount,
+            order.tax_amount || 0,
+            order.net_amount,
+            new Date(order.created_at).toLocaleString()
+        ])
+    ];
+    const csvContent = rows.map(row => row.map(csvCell).join(',')).join('\r\n');
+    const blob = new Blob(['\uFEFF', csvContent], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `sensometric_orders_history_${Date.now()}.csv`;
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
+    link.remove();
+    URL.revokeObjectURL(url);
 
-    showToast('Exported Sensometric Specialities report to Excel CSV file!', 'success');
+    showToast('Exported the filtered Orders History to CSV.', 'success');
 }
 
 // Explicit global attachments for HTML inline onclick handlers

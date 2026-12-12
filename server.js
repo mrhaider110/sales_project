@@ -3,6 +3,8 @@ const cors = require('cors');
 const path = require('path');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const nodemailer = require('nodemailer');
 require('dotenv').config();
 
 const db = require('./db');
@@ -61,6 +63,20 @@ const loginLimiter = rateLimit({
     legacyHeaders: false,
     message: { success: false, message: 'Too many login attempts. Please try again after 15 minutes.' }
 });
+const passwordResetLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many password reset requests. Please try again later.' }
+});
+const registrationCodeLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many verification code requests. Please try again later.' }
+});
 
 // Middleware
 app.use(cors({
@@ -85,12 +101,26 @@ function authenticateToken(req, res, next) {
         return res.status(401).json({ success: false, message: 'Access token required. Please login.' });
     }
 
-    jwt.verify(token, JWT_SECRET, (err, user) => {
+    jwt.verify(token, JWT_SECRET, async (err, user) => {
         if (err) {
             return res.status(403).json({ success: false, message: 'Session expired or invalid token.' });
         }
-        req.user = user;
-        next();
+
+        try {
+            const account = await db.queryOne(
+                'SELECT session_version FROM Users WHERE id = @userId',
+                { userId: user.id }
+            );
+            if (!account || Number(user.sessionVersion || 0) !== Number(account.session_version || 0)) {
+                return res.status(403).json({ success: false, message: 'Session expired or invalid token.' });
+            }
+
+            req.user = user;
+            next();
+        } catch (sessionErr) {
+            console.error('Session validation error:', sessionErr);
+            return res.status(500).json({ success: false, message: 'Unable to validate session.' });
+        }
     });
 }
 
@@ -134,7 +164,13 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
         }
 
         const token = jwt.sign(
-            { id: user.id, username: user.username, role: user.role, fullName: user.full_name },
+            {
+                id: user.id,
+                username: user.username,
+                role: user.role,
+                fullName: user.full_name,
+                sessionVersion: Number(user.session_version) || 0
+            },
             JWT_SECRET,
             { expiresIn: '30d' }
         );
@@ -157,22 +193,103 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
     }
 });
 
+app.post('/api/auth/send-registration-code', registrationCodeLimiter, async (req, res) => {
+    try {
+        const gmail = typeof req.body.gmail === 'string' ? req.body.gmail.trim().toLowerCase() : '';
+        if (gmail.length > 254 || !/^[^\s@]+@gmail\.com$/.test(gmail)) {
+            return res.status(400).json({ success: false, message: 'Enter a valid @gmail.com address.' });
+        }
+
+        const gmailUser = process.env.GMAIL_USER;
+        const gmailAppPassword = process.env.GMAIL_APP_PASSWORD;
+        if (!gmailUser || !gmailAppPassword) {
+            return res.status(503).json({
+                success: false,
+                message: 'Email verification is not configured. Please contact the administrator.'
+            });
+        }
+
+        const existingGmail = await db.queryOne(
+            'SELECT id FROM Users WHERE LOWER(gmail) = @gmail',
+            { gmail }
+        );
+        if (existingGmail) {
+            return res.status(400).json({ success: false, message: 'This Gmail address is already associated with an account.' });
+        }
+
+        const previousCode = await db.queryOne(
+            'SELECT sent_at FROM EmailVerificationCodes WHERE email = @email',
+            { email: gmail }
+        );
+        if (previousCode && Date.now() - Number(previousCode.sent_at) < 60 * 1000) {
+            return res.status(429).json({ success: false, message: 'Please wait one minute before requesting another code.' });
+        }
+
+        const code = String(crypto.randomInt(100000, 1000000));
+        const codeHash = crypto.createHmac('sha256', JWT_SECRET)
+            .update(`registration-code:${gmail}:${code}`)
+            .digest('hex');
+        const now = Date.now();
+        const expiresAt = now + 10 * 60 * 1000;
+
+        await db.executeRun('DELETE FROM EmailVerificationCodes WHERE email = @email', { email: gmail });
+        await db.executeRun(
+            'INSERT INTO EmailVerificationCodes (email, code_hash, expires_at, sent_at, attempts) VALUES (@email, @codeHash, @expiresAt, @sentAt, 0)',
+            { email: gmail, codeHash, expiresAt: String(expiresAt), sentAt: String(now) }
+        );
+
+        try {
+            const transporter = nodemailer.createTransport({
+                host: process.env.SMTP_HOST || 'smtp.gmail.com',
+                port: Number(process.env.SMTP_PORT) || 465,
+                secure: process.env.SMTP_SECURE !== 'false',
+                auth: {
+                    user: gmailUser,
+                    pass: gmailAppPassword.replace(/\s/g, '')
+                }
+            });
+            await transporter.sendMail({
+                from: gmailUser,
+                to: gmail,
+                subject: 'Your Sensometric verification code',
+                text: `Your verification code is ${code}. It expires in 10 minutes. If you did not request this, you can ignore this email.`,
+                html: `<p>Your Sensometric verification code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:6px">${code}</p><p>This code expires in 10 minutes. If you did not request this, you can ignore this email.</p>`
+            });
+        } catch (mailError) {
+            await db.executeRun(
+                'DELETE FROM EmailVerificationCodes WHERE email = @email AND code_hash = @codeHash',
+                { email: gmail, codeHash }
+            );
+            throw mailError;
+        }
+
+        res.json({ success: true, message: 'Verification code sent. It expires in 10 minutes.' });
+    } catch (err) {
+        console.error('Registration verification email error:', err);
+        res.status(500).json({ success: false, message: 'Unable to send a verification code right now. Please try again later.' });
+    }
+});
+
 app.post('/api/auth/register', loginLimiter, async (req, res) => {
     try {
-        let { username, password, fullName, gmail } = req.body;
+        let { username, password, fullName, gmail, verificationCode } = req.body;
 
         if (typeof username !== 'string' || typeof password !== 'string' ||
-            typeof fullName !== 'string' || typeof gmail !== 'string' ||
-            !username.trim() || !password || !fullName.trim() || !gmail.trim()) {
-            return res.status(400).json({ success: false, message: 'Full name, Gmail address, username, and password are required.' });
+            typeof fullName !== 'string' || typeof gmail !== 'string' || typeof verificationCode !== 'string' ||
+            !username.trim() || !password || !fullName.trim() || !gmail.trim() || !verificationCode.trim()) {
+            return res.status(400).json({ success: false, message: 'Full name, Gmail address, verification code, username, and password are required.' });
         }
 
         username = String(username).trim();
         fullName = String(fullName).trim();
         gmail = gmail.trim().toLowerCase();
+        verificationCode = verificationCode.trim();
 
         if (gmail.length > 254 || !/^[^\s@]+@gmail\.com$/.test(gmail)) {
             return res.status(400).json({ success: false, message: 'Please enter a valid @gmail.com address.' });
+        }
+        if (!/^\d{6}$/.test(verificationCode)) {
+            return res.status(400).json({ success: false, message: 'Enter the 6-digit code sent to your Gmail address.' });
         }
 
         if (username.length < 3 || username.length > 30) {
@@ -193,6 +310,50 @@ app.post('/api/auth/register', loginLimiter, async (req, res) => {
             return res.status(400).json({ success: false, message: 'This Gmail address is already associated with an account.' });
         }
 
+        const verification = await db.queryOne(
+            'SELECT code_hash, expires_at, attempts FROM EmailVerificationCodes WHERE email = @email',
+            { email: gmail }
+        );
+        const maxCodeAttempts = 5;
+        const invalidCodeMessage = 'Verification code is invalid or expired. Request a new code.';
+        if (!verification || Number(verification.expires_at) <= Date.now() ||
+            Number(verification.attempts) >= maxCodeAttempts) {
+            return res.status(400).json({ success: false, message: invalidCodeMessage });
+        }
+
+        const submittedCodeHash = crypto.createHmac('sha256', JWT_SECRET)
+            .update(`registration-code:${gmail}:${verificationCode}`)
+            .digest();
+        const storedCodeHash = typeof verification.code_hash === 'string' &&
+            /^[a-f0-9]{64}$/.test(verification.code_hash)
+            ? Buffer.from(verification.code_hash, 'hex')
+            : null;
+        if (!storedCodeHash || !crypto.timingSafeEqual(submittedCodeHash, storedCodeHash)) {
+            await db.executeRun(
+                'UPDATE EmailVerificationCodes SET attempts = attempts + 1 WHERE email = @email AND expires_at > @now AND attempts < @maxAttempts',
+                { email: gmail, now: String(Date.now()), maxAttempts: maxCodeAttempts }
+            );
+            return res.status(400).json({ success: false, message: invalidCodeMessage });
+        }
+
+        const consumedCode = await db.executeRun(
+            'DELETE FROM EmailVerificationCodes WHERE email = @email AND code_hash = @codeHash AND expires_at > @now AND attempts < @maxAttempts',
+            {
+                email: gmail,
+                codeHash: verification.code_hash,
+                now: String(Date.now()),
+                maxAttempts: maxCodeAttempts
+            }
+        );
+        let consumedCount = consumedCode.changes;
+        if (typeof consumedCount !== 'number') consumedCount = consumedCode.rowCount;
+        if (typeof consumedCount !== 'number' && Array.isArray(consumedCode.rowsAffected)) {
+            consumedCount = consumedCode.rowsAffected.reduce((total, count) => total + count, 0);
+        }
+        if (consumedCount !== 1) {
+            return res.status(400).json({ success: false, message: invalidCodeMessage });
+        }
+
         const saltRounds = 10;
         const password_hash = await bcrypt.hash(password, saltRounds);
         await db.executeRun(
@@ -205,6 +366,153 @@ app.post('/api/auth/register', loginLimiter, async (req, res) => {
     } catch (err) {
         console.error('Register error:', err);
         res.status(500).json({ success: false, message: 'Error creating user account.' });
+    }
+});
+
+app.post('/api/auth/forgot-password', passwordResetLimiter, async (req, res) => {
+    try {
+        const gmail = typeof req.body.gmail === 'string' ? req.body.gmail.trim().toLowerCase() : '';
+        if (!/^[^\s@]+@gmail\.com$/.test(gmail) || gmail.length > 254) {
+            return res.status(400).json({ success: false, message: 'Enter a valid @gmail.com address.' });
+        }
+
+        const gmailUser = process.env.GMAIL_USER;
+        const gmailAppPassword = process.env.GMAIL_APP_PASSWORD;
+        const appBaseUrl = process.env.APP_BASE_URL || (
+            isProduction ? null : `http://localhost:${PORT}`
+        );
+        if (!gmailUser || !gmailAppPassword || !appBaseUrl) {
+            return res.status(503).json({
+                success: false,
+                message: 'Password reset email is not configured. Please contact the administrator.'
+            });
+        }
+        let configuredBaseUrl;
+        try {
+            configuredBaseUrl = new URL(appBaseUrl);
+        } catch {
+            return res.status(503).json({
+                success: false,
+                message: 'Password reset email is not configured. Please contact the administrator.'
+            });
+        }
+        if (!['http:', 'https:'].includes(configuredBaseUrl.protocol) ||
+            (isProduction && configuredBaseUrl.protocol !== 'https:')) {
+            return res.status(503).json({
+                success: false,
+                message: 'Password reset email is not configured. Please contact the administrator.'
+            });
+        }
+
+        const user = await db.queryOne(
+            'SELECT id, gmail FROM Users WHERE LOWER(gmail) = @gmail',
+            { gmail }
+        );
+        if (!user || !user.gmail) {
+            return res.json({
+                success: true,
+                message: 'If an account uses that Gmail, a password reset link will be sent.'
+            });
+        }
+
+        const token = crypto.randomBytes(32).toString('hex');
+        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+        const expiresAt = Date.now() + 30 * 60 * 1000;
+        await db.executeRun('DELETE FROM PasswordResetTokens WHERE user_id = @userId', { userId: user.id });
+        await db.executeRun(
+            'INSERT INTO PasswordResetTokens (token_hash, user_id, expires_at) VALUES (@tokenHash, @userId, @expiresAt)',
+            { tokenHash, userId: user.id, expiresAt: String(expiresAt) }
+        );
+
+        try {
+            const transporter = nodemailer.createTransport({
+                host: process.env.SMTP_HOST || 'smtp.gmail.com',
+                port: Number(process.env.SMTP_PORT) || 465,
+                secure: process.env.SMTP_SECURE !== 'false',
+                auth: {
+                    user: gmailUser,
+                    pass: gmailAppPassword.replace(/\s/g, '')
+                }
+            });
+            const resetUrl = new URL('/', configuredBaseUrl);
+            resetUrl.searchParams.set('resetToken', token);
+            const resetLink = resetUrl.toString();
+            const escapedResetLink = resetLink.replace(/[&<>"']/g, character => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            })[character]);
+            await transporter.sendMail({
+                from: gmailUser,
+                to: user.gmail,
+                subject: 'Reset your Sensometric account password',
+                text: `Use this link within 30 minutes to reset your password: ${resetLink}\n\nIf you did not request this, you can ignore this email.`,
+                html: `<p>Use the link below within 30 minutes to reset your password.</p><p><a href="${escapedResetLink}">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`
+            });
+        } catch (mailError) {
+            await db.executeRun('DELETE FROM PasswordResetTokens WHERE token_hash = @tokenHash', { tokenHash });
+            throw mailError;
+        }
+
+        res.json({
+            success: true,
+            message: 'If an account uses that Gmail, a password reset link will be sent.'
+        });
+    } catch (err) {
+        console.error('Forgot password error:', err);
+        res.status(500).json({ success: false, message: 'Unable to send a reset email right now. Please try again later.' });
+    }
+});
+
+app.post('/api/auth/reset-password', passwordResetLimiter, async (req, res) => {
+    try {
+        const { token, password } = req.body;
+        if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) ||
+            typeof password !== 'string' || password.length < 8 || password.length > 128) {
+            return res.status(400).json({
+                success: false,
+                message: 'A valid reset link and a password of 8 to 128 characters are required.'
+            });
+        }
+
+        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+        const resetRecord = await db.queryOne(
+            'SELECT user_id, expires_at FROM PasswordResetTokens WHERE token_hash = @tokenHash',
+            { tokenHash }
+        );
+        if (!resetRecord || Number(resetRecord.expires_at) <= Date.now()) {
+            if (resetRecord) {
+                await db.executeRun('DELETE FROM PasswordResetTokens WHERE token_hash = @tokenHash', { tokenHash });
+            }
+            return res.status(400).json({ success: false, message: 'This reset link is invalid or expired. Request a new one.' });
+        }
+
+        const passwordHash = await bcrypt.hash(password, 10);
+        const claimed = await db.executeRun(
+            'DELETE FROM PasswordResetTokens WHERE token_hash = @tokenHash AND expires_at = @expiresAt AND expires_at > @now',
+            { tokenHash, expiresAt: String(resetRecord.expires_at), now: String(Date.now()) }
+        );
+        let affected = claimed.changes;
+        if (typeof affected !== 'number') affected = claimed.rowCount;
+        if (typeof affected !== 'number' && Array.isArray(claimed.rowsAffected)) {
+            affected = claimed.rowsAffected.reduce((total, count) => total + count, 0);
+        }
+        if (typeof affected !== 'number') affected = 0;
+        if (affected !== 1) {
+            return res.status(400).json({ success: false, message: 'This reset link is invalid or expired. Request a new one.' });
+        }
+
+        await db.executeRun(
+            'UPDATE Users SET password_hash = @passwordHash, session_version = session_version + 1 WHERE id = @userId',
+            { passwordHash, userId: resetRecord.user_id }
+        );
+        await db.executeRun('DELETE FROM PasswordResetTokens WHERE user_id = @userId', { userId: resetRecord.user_id });
+        res.json({ success: true, message: 'Password reset successfully. You can now log in.' });
+    } catch (err) {
+        console.error('Reset password error:', err);
+        res.status(500).json({ success: false, message: 'Unable to reset the password right now. Please try again later.' });
     }
 });
 
@@ -232,12 +540,27 @@ app.post('/api/auth/update-profile', authenticateToken, async (req, res) => {
 
         const updatedName = fullName || user.full_name;
 
+        const sessionVersion = Number(user.session_version || 0) + (newPassword ? 1 : 0);
         await db.executeRun(
-            'UPDATE Users SET full_name = @fullName, password_hash = @password_hash WHERE id = @id',
-            { fullName: updatedName, password_hash: newHash, id: userId }
+            'UPDATE Users SET full_name = @fullName, password_hash = @password_hash, session_version = @sessionVersion WHERE id = @id',
+            { fullName: updatedName, password_hash: newHash, sessionVersion, id: userId }
         );
 
-        res.json({ success: true, message: 'Profile updated successfully!', fullName: updatedName });
+        const response = { success: true, message: 'Profile updated successfully!', fullName: updatedName };
+        if (newPassword) {
+            response.token = jwt.sign(
+                {
+                    id: user.id,
+                    username: user.username,
+                    role: user.role,
+                    fullName: updatedName,
+                    sessionVersion
+                },
+                JWT_SECRET,
+                { expiresIn: '30d' }
+            );
+        }
+        res.json(response);
 
     } catch (err) {
         console.error('Update profile error:', err);

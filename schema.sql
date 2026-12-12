@@ -40,6 +40,16 @@ BEGIN
 END
 GO
 
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'PasswordResetTokens')
+BEGIN
+    CREATE TABLE PasswordResetTokens (
+        token_hash NVARCHAR(64) PRIMARY KEY,
+        user_id INT NOT NULL,
+        expires_at BIGINT NOT NULL
+    );
+END
+GO
+
 -- 2. Products Table (Stock and Inventory management - Sensometric Specialities Dairy Products)
 IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'Products')
 BEGIN
