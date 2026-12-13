@@ -466,6 +466,8 @@ function isTokenExpired(token) {
 }
 
 function checkAuth() {
+    const bottomNavigation = document.getElementById('bottomNavigation');
+
     if (new URLSearchParams(window.location.search).has('resetToken')) {
         state.token = null;
         state.user = null;
@@ -473,6 +475,7 @@ function checkAuth() {
         localStorage.removeItem('sh_user');
         authContainer.classList.remove('hidden');
         mainApp.classList.add('hidden');
+        bottomNavigation?.classList.add('hidden');
         return;
     }
 
@@ -485,6 +488,7 @@ function checkAuth() {
 
         authContainer.classList.add('hidden');
         mainApp.classList.remove('hidden');
+        bottomNavigation?.classList.remove('hidden');
         state.activeTab = 'createOrder';
 
         requestAnimationFrame(() => {
@@ -505,6 +509,7 @@ function checkAuth() {
     } else {
         authContainer.classList.remove('hidden');
         mainApp.classList.add('hidden');
+        bottomNavigation?.classList.add('hidden');
     }
 }
 
