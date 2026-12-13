@@ -1,0 +1,11 @@
+.env*
+.git/
+.netlify/
+.vercel/
+node_modules/
+senso/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqbpro

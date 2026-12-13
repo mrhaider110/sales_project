@@ -23,7 +23,7 @@ if (!JWT_SECRET) {
     throw new Error('JWT_SECRET must be configured for production.');
 }
 
-if (process.env.NETLIFY) {
+if (process.env.NETLIFY || process.env.VERCEL === '1') {
     app.set('trust proxy', 1);
 }
 
