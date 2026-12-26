@@ -21,7 +21,6 @@
     "mssql": "^12.8.0",
     "nodemailer": "^10.6.6",
     "pg": "^8.23.1",
-    "serverless-http": "^4.0.0",
     "sqlite3": "^6.0.1"
   }
 }

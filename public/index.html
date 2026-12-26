@@ -16,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="styles.css?v=6.30">
+    <link rel="stylesheet" href="styles.css?v=6.33">
 </head>
 <body class="light-theme">
 
@@ -53,6 +53,7 @@
                 </div>
                 <div class="auth-switch">
                     <button type="button" id="showForgotPasswordBtn" class="btn-link">Forgot password?</button>
+                    <button type="button" id="showRecoveryResetBtn" class="btn-link">Forgot Password? Reset with Recovery Key</button>
                 </div>
             </form>
 
@@ -60,28 +61,18 @@
             <form id="registerForm" class="auth-form hidden">
                 <div class="input-group">
                     <label for="regFullName"><i class="fa-solid fa-id-card"></i> Full Name</label>
-                    <input type="text" id="regFullName" placeholder="e.g. System Admin" required>
+                    <input type="text" id="regFullName" placeholder="Enter your full name" required maxlength="100" autocomplete="name">
                 </div>
 
                 <div class="input-group">
                     <label for="regGmail"><i class="fa-solid fa-envelope"></i> Gmail Address</label>
-                    <div class="registration-email-row">
-                        <input type="email" id="regGmail" placeholder="you@gmail.com" required autocomplete="email">
-                        <button id="sendRegistrationCodeBtn" type="button" class="btn btn-outline-sm">
-                            <i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Send code
-                        </button>
-                    </div>
-                    <small id="registrationCodeStatus" class="auth-field-hint" aria-live="polite">A 6-digit verification code will be sent to this Gmail.</small>
-                </div>
-
-                <div class="input-group">
-                    <label for="regVerificationCode"><i class="fa-solid fa-shield-halved"></i> Verification Code</label>
-                    <input type="text" id="regVerificationCode" placeholder="Enter 6-digit code" required maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code">
+                    <input type="email" id="regGmail" placeholder="you@gmail.com" required maxlength="254" autocomplete="email">
+                    <small class="auth-field-hint">Email verification is not required.</small>
                 </div>
 
                 <div class="input-group">
                     <label for="regUsername"><i class="fa-solid fa-user-gear"></i> Set Username</label>
-                    <input type="text" id="regUsername" placeholder="Choose a username" required autocomplete="username">
+                    <input type="text" id="regUsername" placeholder="Choose a username" required minlength="3" maxlength="30" autocomplete="username">
                 </div>
 
                 <div class="input-group">
@@ -90,7 +81,7 @@
                 </div>
 
                 <button type="submit" class="btn btn-accent btn-block">
-                    <i class="fa-solid fa-user-plus"></i> Create Verified Account
+                    <i class="fa-solid fa-user-plus"></i> Create Account
                 </button>
 
                 <div class="auth-switch">
@@ -115,6 +106,32 @@
                 </div>
             </form>
 
+            <form id="recoveryResetForm" class="auth-form hidden">
+                <div class="input-group">
+                    <label for="recoveryResetUsername"><i class="fa-solid fa-user"></i> Username</label>
+                    <input type="text" id="recoveryResetUsername" placeholder="Enter your username" required maxlength="50" autocomplete="username">
+                </div>
+                <div class="input-group">
+                    <label for="recoveryResetKey"><i class="fa-solid fa-key"></i> Recovery Key</label>
+                    <input type="text" id="recoveryResetKey" placeholder="XXXX-XXXX-XXXX-XXXX" required maxlength="19" autocomplete="off" autocapitalize="characters" spellcheck="false">
+                    <small class="auth-field-hint">Enter the saved recovery key. It can only be used once.</small>
+                </div>
+                <div class="input-group">
+                    <label for="recoveryNewPassword"><i class="fa-solid fa-lock"></i> New Password</label>
+                    <input type="password" id="recoveryNewPassword" placeholder="At least 8 characters" required minlength="8" maxlength="72" autocomplete="new-password">
+                </div>
+                <div class="input-group">
+                    <label for="recoveryConfirmPassword"><i class="fa-solid fa-lock"></i> Confirm New Password</label>
+                    <input type="password" id="recoveryConfirmPassword" placeholder="Enter the new password again" required minlength="8" maxlength="72" autocomplete="new-password">
+                </div>
+                <button type="submit" class="btn btn-primary btn-block">
+                    <i class="fa-solid fa-key"></i> Reset with Recovery Key
+                </button>
+                <div class="auth-switch">
+                    <button type="button" id="recoveryResetBackToLoginBtn" class="btn-link">Back to Login</button>
+                </div>
+            </form>
+
             <form id="resetPasswordForm" class="auth-form hidden">
                 <input type="hidden" id="resetToken">
                 <div class="input-group">
@@ -133,6 +150,17 @@
                     <button type="button" id="resetBackToLoginBtn" class="btn-link">Back to Login</button>
                 </div>
             </form>
+
+            <section id="recoveryResetResult" class="recovery-key-result hidden" aria-live="polite">
+                <h3>Your new recovery key</h3>
+                <p class="recovery-key-warning">This key is shown once. Save it somewhere secure before leaving this page.</p>
+                <code class="recovery-key-value"></code>
+                <div class="recovery-key-actions">
+                    <button type="button" class="btn btn-outline-sm recovery-key-copy">Copy</button>
+                    <button type="button" class="btn btn-outline-sm recovery-key-download">Download .txt</button>
+                </div>
+                <button type="button" id="recoveryResultBackToLoginBtn" class="btn-link">Back to Login</button>
+            </section>
 
             <button type="button" class="btn btn-outline-sm btn-block install-app-btn" aria-label="Add Sensometric to your home screen">
                 <i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i> Add to Home Screen
@@ -166,6 +194,9 @@
                     <button type="button" class="btn btn-outline-sm install-app-btn" aria-label="Install Sensometric app">
                         <i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i> Install App
                     </button>
+                    <button id="openSecuritySettingsBtn" type="button" class="btn btn-outline-sm" aria-expanded="false" aria-controls="securitySettingsPanel">
+                        <i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Settings
+                    </button>
                     <button id="logoutBtn" type="button" class="btn btn-outline-sm" aria-label="Sign out">
                         <i class="fa-solid fa-arrow-right-from-bracket" aria-hidden="true"></i> Sign Out
                     </button>
@@ -190,7 +221,7 @@
 
                 <div class="metric-kpi-card portal-card">
                     <div class="metric-kpi-header">
-                        <span class="kpi-label">MARKET PENDING (UDHAAR)</span>
+                        <span class="kpi-label">CREDIT PENDING</span>
                         <div class="kpi-icon icon-clock-amber">
                             <i class="fa-solid fa-rotate-left"></i>
                         </div>
@@ -221,6 +252,52 @@
                     <div class="kpi-subtext" id="kpiLowStockSubtext"><i class="fa-solid fa-shield-halved"></i> Stock Health</div>
                 </div>
             </div>
+
+            <section class="dashboard-visuals" aria-label="Sales and inventory overview">
+                <article class="dashboard-visual-card portal-card">
+                    <div class="dashboard-visual-heading">
+                        <div>
+                            <h2>Sales Trend</h2>
+                            <p>Paid and credit sales over the last 7 days</p>
+                        </div>
+                        <span class="dashboard-visual-icon"><i class="fa-solid fa-chart-column" aria-hidden="true"></i></span>
+                    </div>
+                    <div id="weeklySalesChart" class="weekly-sales-chart" role="img" aria-label="Sales totals for the last 7 days">
+                        <div class="weekly-sales-grid" aria-hidden="true"></div>
+                        <div id="weeklySalesBars" class="weekly-sales-bars"></div>
+                    </div>
+                    <div class="dashboard-visual-footer">
+                        <div class="dashboard-visual-legend" aria-label="Sales types">
+                            <span><i class="legend-dot legend-paid"></i>Paid</span>
+                            <span><i class="legend-dot legend-credit"></i>Credit</span>
+                        </div>
+                        <p id="weeklySalesSummary" class="dashboard-visual-summary">Loading sales summary...</p>
+                    </div>
+                </article>
+
+                <article class="dashboard-visual-card portal-card">
+                    <div class="dashboard-visual-heading">
+                        <div>
+                            <h2>Inventory Health</h2>
+                            <p>Products grouped by stock level</p>
+                        </div>
+                        <span class="dashboard-visual-icon"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i></span>
+                    </div>
+                    <div class="inventory-health-layout">
+                        <div id="inventoryHealthDonut" class="inventory-health-donut" role="img" aria-label="Inventory stock health">
+                            <span id="inventoryHealthTotal">0</span>
+                        </div>
+                        <div class="inventory-health-details">
+                            <p id="inventoryProductCount" class="dashboard-visual-summary">0 products</p>
+                            <ul class="inventory-health-legend">
+                                <li><span><i class="legend-dot legend-healthy"></i>Healthy</span><strong id="inventoryHealthyCount">0</strong></li>
+                                <li><span><i class="legend-dot legend-low"></i>Low stock</span><strong id="inventoryLowCount">0</strong></li>
+                                <li><span><i class="legend-dot legend-empty"></i>Out of stock</span><strong id="inventoryEmptyCount">0</strong></li>
+                            </ul>
+                        </div>
+                    </div>
+                </article>
+            </section>
 
             <!-- ACCORDION SECTIONS -->
             <div class="accordion-container">
@@ -299,11 +376,11 @@
                                 </div>
                             </div>
 
-                            <!-- Row 5: Checkboxes: Udhaar & 18% GST -->
+                            <!-- Row 5: Checkboxes: Credit & 18% GST -->
                             <div class="form-options-row">
                                 <label class="custom-check-label" for="markUdhaarCheck">
                                     <input type="checkbox" id="markUdhaarCheck">
-                                    <span>Mark as <strong class="text-udhaar-highlight">Credit (Udhaar)</strong></span>
+                                    <span>Mark as <strong class="text-udhaar-highlight">Credit</strong></span>
                                 </label>
 
                                 <label class="custom-check-label" for="includeGstCheck">
@@ -352,7 +429,7 @@
                                 <select id="historyStatusFilter" class="select-sm">
                                     <option value="">All Payment Statuses</option>
                                     <option value="Paid">Paid</option>
-                                    <option value="Udhaar">Credit (Udhaar)</option>
+                                    <option value="Udhaar">Credit</option>
                                 </select>
                                 <select id="historyGstFilter" class="select-sm" aria-label="Filter orders by GST">
                                     <option value="">All orders (GST + Non-GST)</option>
@@ -449,7 +526,7 @@
                                 <select id="stockHistoryStatusFilter" class="select-sm">
                                     <option value="">All Statuses (Paid / Credit / Restock)</option>
                                     <option value="Paid">Paid Sales</option>
-                                    <option value="Credit">Credit (Udhaar) Sales</option>
+                                    <option value="Credit">Credit Sales</option>
                                     <option value="Restock">Restock</option>
                                     <option value="Initial Stock">Initial Stock</option>
                                 </select>
@@ -548,6 +625,25 @@
                 </div>
 
             </div>
+
+            <section id="securitySettingsPanel" class="security-settings-card portal-card hidden" aria-labelledby="securitySettingsHeading">
+                <div class="section-heading">
+                    <h2 id="securitySettingsHeading">Account Security</h2>
+                </div>
+                <p class="recovery-key-warning">Generate a recovery key for offline password recovery. It is shown only once. Save it safely; generating another key replaces the previous one.</p>
+                <button id="generateRecoveryKeyBtn" type="button" class="btn btn-primary">
+                    <i class="fa-solid fa-key" aria-hidden="true"></i> Generate Recovery Key
+                </button>
+                <div id="settingsRecoveryKeyResult" class="recovery-key-result hidden" aria-live="polite">
+                    <h3>Your recovery key</h3>
+                    <p class="recovery-key-warning">Copy or download it now. It cannot be retrieved later.</p>
+                    <code class="recovery-key-value"></code>
+                    <div class="recovery-key-actions">
+                        <button type="button" class="btn btn-outline-sm recovery-key-copy">Copy</button>
+                        <button type="button" class="btn btn-outline-sm recovery-key-download">Download .txt</button>
+                    </div>
+                </div>
+            </section>
         </main>
         <nav id="bottomNavigation" class="bottom-navigation" aria-label="Main navigation">
             <span class="bottom-nav-notch" aria-hidden="true"></span>
@@ -764,6 +860,6 @@
         <span id="toastMessage">Notification message</span>
     </div>
 
-    <script src="app.js?v=6.22"></script>
+    <script src="app.js?v=6.26"></script>
 </body>
 </html>

@@ -40,11 +40,6 @@ function escapeHtml(str) {
 
 // Initial Load Handler
 document.addEventListener('DOMContentLoaded', () => {
-    const bottomNavigation = document.getElementById('bottomNavigation');
-    if (bottomNavigation && bottomNavigation.parentElement !== document.body) {
-        document.body.appendChild(bottomNavigation);
-    }
-
     initTheme();
     setup3DDepth();
     setupEventListeners();
@@ -183,6 +178,7 @@ function setupEventListeners() {
     document.getElementById('showRegisterBtn')?.addEventListener('click', () => {
         document.getElementById('loginForm').classList.add('hidden');
         document.getElementById('forgotPasswordForm').classList.add('hidden');
+        document.getElementById('recoveryResetForm').classList.add('hidden');
         document.getElementById('resetPasswordForm').classList.add('hidden');
         document.getElementById('registerForm').classList.remove('hidden');
         document.getElementById('authSubtitle').innerText = 'Sales and Distribution';
@@ -191,6 +187,7 @@ function setupEventListeners() {
     document.getElementById('showLoginBtn')?.addEventListener('click', () => {
         document.getElementById('registerForm').classList.add('hidden');
         document.getElementById('forgotPasswordForm').classList.add('hidden');
+        document.getElementById('recoveryResetForm').classList.add('hidden');
         document.getElementById('resetPasswordForm').classList.add('hidden');
         document.getElementById('loginForm').classList.remove('hidden');
         document.getElementById('authSubtitle').innerText = 'Sales and Distribution';
@@ -199,25 +196,49 @@ function setupEventListeners() {
     // Login & Register Form Submission
     document.getElementById('loginForm')?.addEventListener('submit', handleLogin);
     document.getElementById('registerForm')?.addEventListener('submit', handleRegister);
-    document.getElementById('sendRegistrationCodeBtn')?.addEventListener('click', sendRegistrationCode);
-    document.getElementById('regGmail')?.addEventListener('input', () => {
-        document.getElementById('regVerificationCode').value = '';
-        document.getElementById('registrationCodeStatus').textContent =
-            'A 6-digit verification code will be sent to this Gmail.';
-    });
     document.getElementById('forgotPasswordForm')?.addEventListener('submit', handleForgotPassword);
+    document.getElementById('recoveryResetForm')?.addEventListener('submit', handleRecoveryReset);
     document.getElementById('resetPasswordForm')?.addEventListener('submit', handleResetPassword);
+    document.querySelectorAll('.recovery-key-copy').forEach(button => {
+        button.addEventListener('click', handleRecoveryKeyCopy);
+    });
+    document.querySelectorAll('.recovery-key-download').forEach(button => {
+        button.addEventListener('click', handleRecoveryKeyDownload);
+    });
 
     document.getElementById('showForgotPasswordBtn')?.addEventListener('click', () => {
         document.getElementById('loginForm').classList.add('hidden');
         document.getElementById('registerForm').classList.add('hidden');
+        document.getElementById('recoveryResetForm').classList.add('hidden');
         document.getElementById('resetPasswordForm').classList.add('hidden');
         document.getElementById('forgotPasswordForm').classList.remove('hidden');
+    });
+
+    document.getElementById('showRecoveryResetBtn')?.addEventListener('click', () => {
+        document.getElementById('loginForm').classList.add('hidden');
+        document.getElementById('registerForm').classList.add('hidden');
+        document.getElementById('forgotPasswordForm').classList.add('hidden');
+        document.getElementById('resetPasswordForm').classList.add('hidden');
+        document.getElementById('recoveryResetForm').classList.remove('hidden');
+        document.getElementById('authSubtitle').innerText = 'Reset with your recovery key';
     });
 
     document.getElementById('forgotBackToLoginBtn')?.addEventListener('click', () => {
         document.getElementById('forgotPasswordForm').classList.add('hidden');
         document.getElementById('loginForm').classList.remove('hidden');
+    });
+
+    document.getElementById('recoveryResetBackToLoginBtn')?.addEventListener('click', () => {
+        document.getElementById('recoveryResetForm').reset();
+        document.getElementById('recoveryResetForm').classList.add('hidden');
+        document.getElementById('loginForm').classList.remove('hidden');
+        document.getElementById('authSubtitle').innerText = 'Sales and Distribution';
+    });
+
+    document.getElementById('recoveryResultBackToLoginBtn')?.addEventListener('click', () => {
+        document.getElementById('recoveryResetResult').classList.add('hidden');
+        document.getElementById('loginForm').classList.remove('hidden');
+        document.getElementById('authSubtitle').innerText = 'Sales and Distribution';
     });
 
     document.getElementById('resetBackToLoginBtn')?.addEventListener('click', () => {
@@ -231,6 +252,7 @@ function setupEventListeners() {
         document.getElementById('loginForm').classList.add('hidden');
         document.getElementById('registerForm').classList.add('hidden');
         document.getElementById('forgotPasswordForm').classList.add('hidden');
+        document.getElementById('recoveryResetForm').classList.add('hidden');
         document.getElementById('resetPasswordForm').classList.remove('hidden');
         document.getElementById('resetToken').value = resetToken;
         document.getElementById('authSubtitle').innerText = 'Choose a new password';
@@ -238,6 +260,16 @@ function setupEventListeners() {
 
     // Logout
     document.getElementById('logoutBtn')?.addEventListener('click', handleLogout);
+    document.getElementById('openSecuritySettingsBtn')?.addEventListener('click', () => {
+        const panel = document.getElementById('securitySettingsPanel');
+        const isOpening = panel.classList.contains('hidden');
+        panel.classList.toggle('hidden', !isOpening);
+        document.getElementById('openSecuritySettingsBtn').setAttribute('aria-expanded', String(isOpening));
+        if (isOpening) {
+            panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    });
+    document.getElementById('generateRecoveryKeyBtn')?.addEventListener('click', generateRecoveryKey);
 
     // Theme Toggle
     document.getElementById('themeToggleBtn')?.addEventListener('click', () => {
@@ -547,6 +579,7 @@ async function handleLogin(e) {
             state.orders = [];
             state.stockHistory = [];
             state.monthlyAudit = null;
+            renderDashboardVisuals();
             document.getElementById('monthlyAuditResults')?.classList.add('hidden');
             state.cart = [];
             renderOrderCart();
@@ -573,13 +606,12 @@ async function handleRegister(e) {
     const gmail = document.getElementById('regGmail').value.trim();
     const username = document.getElementById('regUsername').value.trim();
     const password = document.getElementById('regPassword').value;
-    const verificationCode = document.getElementById('regVerificationCode').value.trim();
 
     try {
         const res = await fetch('/api/auth/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ fullName, gmail, username, password, verificationCode })
+            body: JSON.stringify({ fullName, gmail, username, password })
         });
         const data = await res.json();
 
@@ -590,55 +622,11 @@ async function handleRegister(e) {
             document.getElementById('loginUsername').value = username;
             document.getElementById('loginPassword').value = '';
             document.getElementById('registerForm').reset();
-            document.getElementById('registrationCodeStatus').textContent =
-                'A 6-digit verification code will be sent to this Gmail.';
         } else {
             showToast(data.message, 'error');
         }
     } catch (err) {
         showToast('Error registering user.', 'error');
-    }
-}
-
-async function sendRegistrationCode() {
-    const gmailInput = document.getElementById('regGmail');
-    const gmail = gmailInput.value.trim();
-    const status = document.getElementById('registrationCodeStatus');
-    const button = document.getElementById('sendRegistrationCodeBtn');
-
-    if (!gmailInput.reportValidity()) {
-        return;
-    }
-    if (!/^[^\s@]+@gmail\.com$/i.test(gmail)) {
-        status.textContent = 'Enter a valid @gmail.com address to receive a code.';
-        showToast(status.textContent, 'error');
-        return;
-    }
-
-    button.disabled = true;
-    button.setAttribute('aria-busy', 'true');
-    try {
-        const res = await fetch('/api/auth/send-registration-code', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ gmail })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-            status.textContent = data.message || 'Unable to send a verification code.';
-            showToast(status.textContent, 'error');
-            return;
-        }
-
-        document.getElementById('regVerificationCode').value = '';
-        status.textContent = `Code sent to ${gmail}. Check your inbox or spam folder; it expires in 10 minutes.`;
-        showToast('Verification code sent. Check your Gmail inbox.', 'success');
-    } catch (err) {
-        status.textContent = 'Connection error while sending the verification code.';
-        showToast(status.textContent, 'error');
-    } finally {
-        button.disabled = false;
-        button.removeAttribute('aria-busy');
     }
 }
 
@@ -699,6 +687,121 @@ async function handleResetPassword(e) {
     }
 }
 
+async function handleRecoveryReset(e) {
+    e.preventDefault();
+    const form = document.getElementById('recoveryResetForm');
+    const button = form.querySelector('button[type="submit"]');
+    const newPassword = document.getElementById('recoveryNewPassword').value;
+    const confirmPassword = document.getElementById('recoveryConfirmPassword').value;
+
+    if (newPassword !== confirmPassword) {
+        showToast('The passwords do not match.', 'error');
+        return;
+    }
+
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    try {
+        const res = await fetch('/api/auth/reset-with-recovery-key', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                username: document.getElementById('recoveryResetUsername').value.trim(),
+                recoveryKey: document.getElementById('recoveryResetKey').value.trim(),
+                newPassword,
+                confirmPassword
+            })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showToast(data.message || 'Unable to reset the password.', 'error');
+            return;
+        }
+
+        form.reset();
+        form.classList.add('hidden');
+        document.getElementById('loginForm').classList.add('hidden');
+        document.getElementById('authSubtitle').innerText = 'Save your new recovery key';
+        showRecoveryKeyResult(document.getElementById('recoveryResetResult'), data.recoveryKey);
+        showToast(data.message, 'success');
+    } catch (err) {
+        showToast('Connection error while resetting the password.', 'error');
+    } finally {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+    }
+}
+
+async function generateRecoveryKey() {
+    if (!window.confirm('Generating a new recovery key will replace the old one. Continue?')) {
+        return;
+    }
+
+    const button = document.getElementById('generateRecoveryKeyBtn');
+    const result = document.getElementById('settingsRecoveryKeyResult');
+    result.classList.add('hidden');
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+
+    try {
+        const res = await fetch('/api/auth/generate-recovery-key', {
+            method: 'POST',
+            headers: authHeaders()
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showToast(data.message || 'Unable to generate a recovery key.', 'error');
+            return;
+        }
+
+        showRecoveryKeyResult(result, data.recoveryKey);
+        showToast(data.message, 'success');
+    } catch (err) {
+        showToast('Connection error while generating a recovery key.', 'error');
+    } finally {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+    }
+}
+
+function showRecoveryKeyResult(container, recoveryKey) {
+    if (typeof recoveryKey !== 'string' || !/^[A-F0-9]{4}(?:-[A-F0-9]{4}){3}$/.test(recoveryKey)) {
+        showToast('The server returned an invalid recovery key. Generate a new one from Settings.', 'error');
+        return;
+    }
+    container.querySelector('.recovery-key-value').textContent = recoveryKey;
+    container.classList.remove('hidden');
+}
+
+async function handleRecoveryKeyCopy(e) {
+    const recoveryKey = e.currentTarget
+        .closest('.recovery-key-result')
+        .querySelector('.recovery-key-value').textContent;
+    try {
+        await navigator.clipboard.writeText(recoveryKey);
+        showToast('Recovery key copied.', 'success');
+    } catch (err) {
+        showToast('Clipboard access is unavailable. Use Download .txt instead.', 'error');
+    }
+}
+
+function handleRecoveryKeyDownload(e) {
+    const recoveryKey = e.currentTarget
+        .closest('.recovery-key-result')
+        .querySelector('.recovery-key-value').textContent;
+    const file = new Blob([`Sensometric recovery key: ${recoveryKey}\n`], {
+        type: 'text/plain;charset=utf-8'
+    });
+    const fileUrl = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = fileUrl;
+    link.download = 'sensometric-recovery-key.txt';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(fileUrl), 0);
+}
+
 function handleLogout(showNotification = true) {
     state.token = null;
     state.user = null;
@@ -706,6 +809,7 @@ function handleLogout(showNotification = true) {
     state.orders = [];
     state.stockHistory = [];
     state.cart = [];
+    renderDashboardVisuals();
     renderOrderCart();
     calculateOrderTotal();
     localStorage.removeItem('sh_token');
@@ -772,10 +876,107 @@ async function fetchProducts() {
             state.products = data.products;
             renderInventoryTable();
             populateItemSelectDropdown();
+            renderDashboardVisuals();
         }
     } catch (err) {
         showToast('Error loading products.', 'error');
     }
+}
+
+function renderDashboardVisuals() {
+    const salesChart = document.getElementById('weeklySalesChart');
+    const salesBars = document.getElementById('weeklySalesBars');
+    const salesSummary = document.getElementById('weeklySalesSummary');
+    const inventoryDonut = document.getElementById('inventoryHealthDonut');
+    if (!salesChart || !salesBars || !salesSummary || !inventoryDonut) return;
+
+    const dayMilliseconds = 24 * 60 * 60 * 1000;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const days = Array.from({ length: 7 }, (_, index) => {
+        const date = new Date(today.getTime() - (6 - index) * dayMilliseconds);
+        return { date, paid: 0, credit: 0 };
+    });
+
+    state.orders.forEach(order => {
+        const rawDate = String(order.created_at || '');
+        const parsedDate = new Date(rawDate.includes('T') ? rawDate : rawDate.replace(' ', 'T'));
+        if (!Number.isFinite(parsedDate.getTime())) return;
+
+        parsedDate.setHours(0, 0, 0, 0);
+        const dayIndex = Math.round((parsedDate.getTime() - today.getTime()) / dayMilliseconds) + 6;
+        if (dayIndex < 0 || dayIndex > 6) return;
+
+        const parsedAmount = Number(order.net_amount);
+        const amount = Number.isFinite(parsedAmount) ? Math.max(0, parsedAmount) : 0;
+        const status = String(order.payment_status || 'Paid').toLowerCase();
+        const isCredit = status.includes('udhaar') || status.includes('pending') || status.includes('credit');
+        days[dayIndex][isCredit ? 'credit' : 'paid'] += amount;
+    });
+
+    const maxDailySales = Math.max(0, ...days.map(day => day.paid + day.credit));
+    const totalPaid = days.reduce((sum, day) => sum + day.paid, 0);
+    const totalCredit = days.reduce((sum, day) => sum + day.credit, 0);
+    const formatAmount = amount => `Rs.${amount.toLocaleString(undefined, {
+        maximumFractionDigits: 0
+    })}`;
+
+    salesBars.innerHTML = days.map(day => {
+        const paidHeight = maxDailySales ? (day.paid / maxDailySales) * 100 : 0;
+        const creditHeight = maxDailySales ? (day.credit / maxDailySales) * 100 : 0;
+        const dayLabel = day.date.toLocaleDateString(undefined, { weekday: 'short' });
+        const fullDate = day.date.toLocaleDateString();
+        const description = `${fullDate}: paid ${formatAmount(day.paid)}, credit ${formatAmount(day.credit)}`;
+
+        return `
+            <div class="weekly-sales-column" title="${escapeHtml(description)}">
+                <div class="weekly-sales-bar-area">
+                    <div class="weekly-sales-stack" style="--paid-height:${paidHeight}%;--credit-height:${creditHeight}%">
+                        <span class="weekly-sales-segment-paid"></span>
+                        <span class="weekly-sales-segment-credit"></span>
+                    </div>
+                </div>
+                <span class="weekly-sales-day">${escapeHtml(dayLabel)}</span>
+            </div>
+        `;
+    }).join('');
+    salesSummary.textContent = `Paid ${formatAmount(totalPaid)}  ·  Credit ${formatAmount(totalCredit)}`;
+    salesChart.setAttribute(
+        'aria-label',
+        `Last 7 days: paid sales ${formatAmount(totalPaid)}, credit sales ${formatAmount(totalCredit)}`
+    );
+
+    const stockCounts = { healthy: 0, low: 0, empty: 0 };
+    state.products.forEach(product => {
+        const quantity = Number(product.stock_quantity) || 0;
+        const threshold = Number(product.min_stock_alert) || 5;
+        if (quantity <= 0) {
+            stockCounts.empty++;
+        } else if (quantity <= threshold) {
+            stockCounts.low++;
+        } else {
+            stockCounts.healthy++;
+        }
+    });
+
+    const productCount = state.products.length;
+    const emptyEnd = productCount ? (stockCounts.empty / productCount) * 100 : 0;
+    const lowEnd = productCount
+        ? ((stockCounts.empty + stockCounts.low) / productCount) * 100
+        : 100;
+    inventoryDonut.style.background = productCount
+        ? `conic-gradient(#ef4444 0 ${emptyEnd}%, #f59e0b ${emptyEnd}% ${lowEnd}%, #0f766e ${lowEnd}% 100%)`
+        : 'conic-gradient(var(--border-color) 0 100%)';
+    inventoryDonut.setAttribute(
+        'aria-label',
+        `${productCount} products: ${stockCounts.healthy} healthy, ${stockCounts.low} low stock, ${stockCounts.empty} out of stock`
+    );
+    document.getElementById('inventoryHealthTotal').textContent = String(productCount);
+    document.getElementById('inventoryProductCount').textContent =
+        `${productCount} product${productCount === 1 ? '' : 's'}`;
+    document.getElementById('inventoryHealthyCount').textContent = String(stockCounts.healthy);
+    document.getElementById('inventoryLowCount').textContent = String(stockCounts.low);
+    document.getElementById('inventoryEmptyCount').textContent = String(stockCounts.empty);
 }
 
 function populateItemSelectDropdown() {
@@ -1239,6 +1440,7 @@ async function fetchOrderHistory() {
         if (data.success) {
             state.orders = data.orders;
             renderOrderHistory();
+            renderDashboardVisuals();
         }
     } catch (err) {
         console.error('Error fetching order history:', err);
@@ -1266,7 +1468,7 @@ function renderOrderHistory() {
         const isUdhaar = (o.payment_status || 'Paid').toLowerCase().includes('udhaar') || (o.payment_status || '').toLowerCase().includes('credit');
         const gstApplied = Number(o.tax_amount || 0) > 0;
         const statusBadge = isUdhaar 
-            ? `<span class="badge badge-udhaar"><i class="fa-solid fa-clock"></i> Credit (Udhaar)</span>`
+            ? `<span class="badge badge-udhaar"><i class="fa-solid fa-clock"></i> Credit</span>`
             : `<span class="badge badge-paid"><i class="fa-solid fa-check"></i> Paid</span>`;
         const gstBadge = gstApplied
             ? '<span class="badge badge-gst">GST</span>'
@@ -1422,7 +1624,7 @@ async function showInvoiceReceipt(orderId) {
                         <p><span>Invoice no.</span><strong>${escapeHtml(order.order_number || 'N/A')}</strong></p>
                         <p><span>Issued</span><strong>${escapeHtml(new Date(order.created_at).toLocaleString())}</strong></p>
                         <p><span>Payment method</span><strong>${escapeHtml(order.payment_method || 'N/A')}</strong></p>
-                        <p><span>Payment status</span><strong class="invoice-payment-status ${isUdhaar ? 'is-credit' : 'is-paid'}">${isUdhaar ? 'Credit (Udhaar)' : 'Paid in full'}</strong></p>
+                        <p><span>Payment status</span><strong class="invoice-payment-status ${isUdhaar ? 'is-credit' : 'is-paid'}">${isUdhaar ? 'Credit' : 'Paid in full'}</strong></p>
                     </section>
                 </div>
 

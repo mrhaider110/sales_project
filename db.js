@@ -4,7 +4,7 @@ const { Pool } = require('pg');
 const path = require('path');
 require('dotenv').config();
 
-const isProduction = process.env.NODE_ENV === 'production' || process.env.NETLIFY === 'true';
+const isProduction = process.env.NODE_ENV === 'production';
 let dbType = 'MSSQL'; // 'MSSQL', 'SQLITE', or 'POSTGRES'
 let mssqlPool = null;
 let sqliteDb = null;
@@ -90,12 +90,14 @@ async function initPostgresTables() {
             username VARCHAR(50) NOT NULL UNIQUE,
             gmail VARCHAR(254) UNIQUE,
             password_hash VARCHAR(255) NOT NULL,
+            recovery_key_hash VARCHAR(255),
             full_name VARCHAR(100) NOT NULL,
             role VARCHAR(20) NOT NULL DEFAULT 'Active User',
             session_version INTEGER NOT NULL DEFAULT 0,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         )`,
         'ALTER TABLE Users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE Users ADD COLUMN IF NOT EXISTS recovery_key_hash VARCHAR(255)',
         `CREATE TABLE IF NOT EXISTS EmailVerificationCodes (
             email VARCHAR(254) PRIMARY KEY,
             code_hash VARCHAR(64) NOT NULL,
@@ -208,6 +210,7 @@ async function initMssqlTables() {
                     username NVARCHAR(50) NOT NULL UNIQUE,
                     gmail NVARCHAR(254) NULL,
                     password_hash NVARCHAR(255) NOT NULL,
+                    recovery_key_hash NVARCHAR(255) NULL,
                     full_name NVARCHAR(100) NOT NULL,
                     role NVARCHAR(20) DEFAULT 'Admin',
                     session_version INT NOT NULL DEFAULT 0,
@@ -218,6 +221,11 @@ async function initMssqlTables() {
             IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('Users') AND name = 'session_version')
             BEGIN
                 ALTER TABLE Users ADD session_version INT NOT NULL DEFAULT 0;
+            END;
+
+            IF COL_LENGTH('dbo.Users', 'recovery_key_hash') IS NULL
+            BEGIN
+                ALTER TABLE dbo.Users ADD recovery_key_hash NVARCHAR(255) NULL;
             END;
 
             IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('Users') AND name = 'gmail')
@@ -389,6 +397,7 @@ function initSqliteDB() {
                     username TEXT UNIQUE NOT NULL,
                     gmail TEXT,
                     password_hash TEXT NOT NULL,
+                    recovery_key_hash TEXT,
                     full_name TEXT NOT NULL,
                     role TEXT DEFAULT 'Admin',
                     session_version INTEGER NOT NULL DEFAULT 0,
@@ -467,6 +476,7 @@ function initSqliteDB() {
 
                     const hasGmailColumn = columns.some(column => column.name === 'gmail');
                     const hasSessionVersionColumn = columns.some(column => column.name === 'session_version');
+                    const hasRecoveryKeyHashColumn = columns.some(column => column.name === 'recovery_key_hash');
                     const migrateStockHistoryColumns = () => {
                         sqliteDb.all('PRAGMA table_info(StockHistory)', (stockColumnsErr, stockColumns) => {
                             if (stockColumnsErr) {
@@ -533,7 +543,7 @@ function initSqliteDB() {
                     };
                     const ensureSessionVersionColumn = () => {
                         if (hasSessionVersionColumn) {
-                            return createGmailIndex();
+                            return ensureRecoveryKeyHashColumn();
                         }
 
                         sqliteDb.run(
@@ -541,6 +551,22 @@ function initSqliteDB() {
                             (alterErr) => {
                                 if (alterErr) {
                                     console.error('Error adding session version to Users table:', alterErr.message);
+                                    return reject(alterErr);
+                                }
+                                ensureRecoveryKeyHashColumn();
+                            }
+                        );
+                    };
+                    const ensureRecoveryKeyHashColumn = () => {
+                        if (hasRecoveryKeyHashColumn) {
+                            return createGmailIndex();
+                        }
+
+                        sqliteDb.run(
+                            'ALTER TABLE Users ADD COLUMN recovery_key_hash TEXT',
+                            (alterErr) => {
+                                if (alterErr) {
+                                    console.error('Error adding recovery key hash to Users table:', alterErr.message);
                                     return reject(alterErr);
                                 }
                                 createGmailIndex();

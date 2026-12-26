@@ -14,7 +14,7 @@ const rateLimit = require('express-rate-limit');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const isProduction = process.env.NODE_ENV === 'production' || process.env.NETLIFY === 'true';
+const isProduction = process.env.NODE_ENV === 'production';
 const JWT_SECRET = process.env.JWT_SECRET || (
     isProduction ? null : 'sales_inventory_secret_key_2026'
 );
@@ -23,9 +23,10 @@ if (!JWT_SECRET) {
     throw new Error('JWT_SECRET must be configured for production.');
 }
 
-if (process.env.NETLIFY || process.env.VERCEL === '1') {
-    app.set('trust proxy', 1);
-}
+const dummyRecoveryKeyHash = bcrypt.hash(
+    crypto.randomBytes(16).toString('hex'),
+    12
+);
 
 // Security Headers via Helmet
 app.use(
@@ -70,12 +71,27 @@ const passwordResetLimiter = rateLimit({
     legacyHeaders: false,
     message: { success: false, message: 'Too many password reset requests. Please try again later.' }
 });
-const registrationCodeLimiter = rateLimit({
+const recoveryKeyGenerationLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 5,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { success: false, message: 'Too many verification code requests. Please try again later.' }
+    message: { success: false, message: 'Too many recovery key requests. Please try again later.' }
+});
+const recoveryKeyResetLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    skipSuccessfulRequests: true,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many failed recovery attempts. Please try again in 15 minutes.' }
+});
+const registrationLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many account registration attempts. Please try again later.' }
 });
 
 // Middleware
@@ -193,107 +209,142 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
     }
 });
 
-app.post('/api/auth/send-registration-code', registrationCodeLimiter, async (req, res) => {
+app.post('/api/auth/generate-recovery-key', authenticateToken, recoveryKeyGenerationLimiter, async (req, res) => {
     try {
-        const gmail = typeof req.body.gmail === 'string' ? req.body.gmail.trim().toLowerCase() : '';
-        if (gmail.length > 254 || !/^[^\s@]+@gmail\.com$/.test(gmail)) {
-            return res.status(400).json({ success: false, message: 'Enter a valid @gmail.com address.' });
-        }
-
-        const gmailUser = process.env.GMAIL_USER;
-        const gmailAppPassword = process.env.GMAIL_APP_PASSWORD;
-        if (!gmailUser || !gmailAppPassword) {
-            return res.status(503).json({
-                success: false,
-                message: 'Email verification is not configured. Please contact the administrator.'
-            });
-        }
-
-        const existingGmail = await db.queryOne(
-            'SELECT id FROM Users WHERE LOWER(gmail) = @gmail',
-            { gmail }
-        );
-        if (existingGmail) {
-            return res.status(400).json({ success: false, message: 'This Gmail address is already associated with an account.' });
-        }
-
-        const previousCode = await db.queryOne(
-            'SELECT sent_at FROM EmailVerificationCodes WHERE email = @email',
-            { email: gmail }
-        );
-        if (previousCode && Date.now() - Number(previousCode.sent_at) < 60 * 1000) {
-            return res.status(429).json({ success: false, message: 'Please wait one minute before requesting another code.' });
-        }
-
-        const code = String(crypto.randomInt(100000, 1000000));
-        const codeHash = crypto.createHmac('sha256', JWT_SECRET)
-            .update(`registration-code:${gmail}:${code}`)
-            .digest('hex');
-        const now = Date.now();
-        const expiresAt = now + 10 * 60 * 1000;
-
-        await db.executeRun('DELETE FROM EmailVerificationCodes WHERE email = @email', { email: gmail });
-        await db.executeRun(
-            'INSERT INTO EmailVerificationCodes (email, code_hash, expires_at, sent_at, attempts) VALUES (@email, @codeHash, @expiresAt, @sentAt, 0)',
-            { email: gmail, codeHash, expiresAt: String(expiresAt), sentAt: String(now) }
+        const recoveryKey = crypto.randomBytes(8).toString('hex')
+            .toUpperCase()
+            .match(/.{4}/g)
+            .join('-');
+        const recoveryKeyHash = await bcrypt.hash(recoveryKey, 12);
+        const result = await db.executeRun(
+            'UPDATE Users SET recovery_key_hash = @recoveryKeyHash WHERE id = @userId',
+            { recoveryKeyHash, userId: req.user.id }
         );
 
-        try {
-            const transporter = nodemailer.createTransport({
-                host: process.env.SMTP_HOST || 'smtp.gmail.com',
-                port: Number(process.env.SMTP_PORT) || 465,
-                secure: process.env.SMTP_SECURE !== 'false',
-                auth: {
-                    user: gmailUser,
-                    pass: gmailAppPassword.replace(/\s/g, '')
-                }
-            });
-            await transporter.sendMail({
-                from: gmailUser,
-                to: gmail,
-                subject: 'Your Sensometric verification code',
-                text: `Your verification code is ${code}. It expires in 10 minutes. If you did not request this, you can ignore this email.`,
-                html: `<p>Your Sensometric verification code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:6px">${code}</p><p>This code expires in 10 minutes. If you did not request this, you can ignore this email.</p>`
-            });
-        } catch (mailError) {
-            await db.executeRun(
-                'DELETE FROM EmailVerificationCodes WHERE email = @email AND code_hash = @codeHash',
-                { email: gmail, codeHash }
-            );
-            throw mailError;
+        if (getAffectedRowCount(result) !== 1) {
+            return res.status(404).json({ success: false, message: 'User account not found.' });
         }
 
-        res.json({ success: true, message: 'Verification code sent. It expires in 10 minutes.' });
+        res.json({
+            success: true,
+            message: 'Recovery key generated. Save it now; it will not be shown again.',
+            recoveryKey
+        });
     } catch (err) {
-        console.error('Registration verification email error:', err);
-        res.status(500).json({ success: false, message: 'Unable to send a verification code right now. Please try again later.' });
+        console.error('Generate recovery key error:', err);
+        res.status(500).json({ success: false, message: 'Unable to generate a recovery key right now.' });
     }
 });
 
-app.post('/api/auth/register', loginLimiter, async (req, res) => {
+app.post('/api/auth/reset-with-recovery-key', recoveryKeyResetLimiter, async (req, res) => {
     try {
-        let { username, password, fullName, gmail, verificationCode } = req.body;
+        const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
+        const recoveryKey = typeof req.body.recoveryKey === 'string'
+            ? req.body.recoveryKey.trim().toUpperCase()
+            : '';
+        const password = req.body.newPassword;
+        const confirmPassword = req.body.confirmPassword;
+        const recoveryKeyPattern = /^[A-F0-9]{4}(?:-[A-F0-9]{4}){3}$/;
+
+        if (!username || username.length > 50 ||
+            typeof recoveryKey !== 'string' || !recoveryKeyPattern.test(recoveryKey) ||
+            typeof password !== 'string' || password.length < 8 ||
+            Buffer.byteLength(password, 'utf8') > 72 ||
+            typeof confirmPassword !== 'string' || confirmPassword !== password) {
+            return res.status(400).json({
+                success: false,
+                message: 'Enter a valid username and recovery key, and matching passwords of 8 to 72 bytes.'
+            });
+        }
+
+        const user = await db.queryOne(
+            'SELECT id, recovery_key_hash FROM Users WHERE username = @username',
+            { username }
+        );
+        const storedHash = user && user.recovery_key_hash
+            ? user.recovery_key_hash
+            : await dummyRecoveryKeyHash;
+        const validRecoveryKey = await bcrypt.compare(recoveryKey, storedHash);
+
+        if (!user || !user.recovery_key_hash || !validRecoveryKey) {
+            return res.status(400).json({
+                success: false,
+                message: 'Username or recovery key is invalid.'
+            });
+        }
+
+        const replacementRecoveryKey = crypto.randomBytes(8).toString('hex')
+            .toUpperCase()
+            .match(/.{4}/g)
+            .join('-');
+        const [passwordHash, recoveryKeyHash] = await Promise.all([
+            bcrypt.hash(password, 10),
+            bcrypt.hash(replacementRecoveryKey, 12)
+        ]);
+        const result = await db.executeRun(
+            `UPDATE Users
+             SET password_hash = @passwordHash,
+                 recovery_key_hash = @recoveryKeyHash,
+                 session_version = session_version + 1
+             WHERE id = @userId AND recovery_key_hash = @previousRecoveryKeyHash`,
+            {
+                passwordHash,
+                recoveryKeyHash,
+                userId: user.id,
+                previousRecoveryKeyHash: user.recovery_key_hash
+            }
+        );
+
+        if (getAffectedRowCount(result) !== 1) {
+            return res.status(400).json({
+                success: false,
+                message: 'Username or recovery key is invalid.'
+            });
+        }
+
+        res.json({
+            success: true,
+            message: 'Password reset. Save your new recovery key now; the old key can no longer be used.',
+            recoveryKey: replacementRecoveryKey
+        });
+    } catch (err) {
+        console.error('Reset with recovery key error:', err);
+        res.status(500).json({ success: false, message: 'Unable to reset the password right now.' });
+    }
+});
+
+function getAffectedRowCount(result) {
+    if (typeof result.changes === 'number') return result.changes;
+    if (typeof result.rowCount === 'number') return result.rowCount;
+    if (Array.isArray(result.rowsAffected)) {
+        return result.rowsAffected.reduce((total, count) => total + count, 0);
+    }
+    return 0;
+}
+
+app.post('/api/auth/register', registrationLimiter, async (req, res) => {
+    try {
+        let { username, password, fullName, gmail } = req.body;
 
         if (typeof username !== 'string' || typeof password !== 'string' ||
-            typeof fullName !== 'string' || typeof gmail !== 'string' || typeof verificationCode !== 'string' ||
-            !username.trim() || !password || !fullName.trim() || !gmail.trim() || !verificationCode.trim()) {
-            return res.status(400).json({ success: false, message: 'Full name, Gmail address, verification code, username, and password are required.' });
+            typeof fullName !== 'string' || typeof gmail !== 'string' ||
+            !username.trim() || !password || !fullName.trim() || !gmail.trim()) {
+            return res.status(400).json({ success: false, message: 'Full name, Gmail address, username, and password are required.' });
         }
 
         username = String(username).trim();
         fullName = String(fullName).trim();
         gmail = gmail.trim().toLowerCase();
-        verificationCode = verificationCode.trim();
 
         if (gmail.length > 254 || !/^[^\s@]+@gmail\.com$/.test(gmail)) {
             return res.status(400).json({ success: false, message: 'Please enter a valid @gmail.com address.' });
         }
-        if (!/^\d{6}$/.test(verificationCode)) {
-            return res.status(400).json({ success: false, message: 'Enter the 6-digit code sent to your Gmail address.' });
-        }
 
         if (username.length < 3 || username.length > 30) {
             return res.status(400).json({ success: false, message: 'Username must be between 3 and 30 characters.' });
+        }
+        if (fullName.length > 100) {
+            return res.status(400).json({ success: false, message: 'Full name must be 100 characters or fewer.' });
         }
 
         if (password.length < 6) {
@@ -310,50 +361,6 @@ app.post('/api/auth/register', loginLimiter, async (req, res) => {
             return res.status(400).json({ success: false, message: 'This Gmail address is already associated with an account.' });
         }
 
-        const verification = await db.queryOne(
-            'SELECT code_hash, expires_at, attempts FROM EmailVerificationCodes WHERE email = @email',
-            { email: gmail }
-        );
-        const maxCodeAttempts = 5;
-        const invalidCodeMessage = 'Verification code is invalid or expired. Request a new code.';
-        if (!verification || Number(verification.expires_at) <= Date.now() ||
-            Number(verification.attempts) >= maxCodeAttempts) {
-            return res.status(400).json({ success: false, message: invalidCodeMessage });
-        }
-
-        const submittedCodeHash = crypto.createHmac('sha256', JWT_SECRET)
-            .update(`registration-code:${gmail}:${verificationCode}`)
-            .digest();
-        const storedCodeHash = typeof verification.code_hash === 'string' &&
-            /^[a-f0-9]{64}$/.test(verification.code_hash)
-            ? Buffer.from(verification.code_hash, 'hex')
-            : null;
-        if (!storedCodeHash || !crypto.timingSafeEqual(submittedCodeHash, storedCodeHash)) {
-            await db.executeRun(
-                'UPDATE EmailVerificationCodes SET attempts = attempts + 1 WHERE email = @email AND expires_at > @now AND attempts < @maxAttempts',
-                { email: gmail, now: String(Date.now()), maxAttempts: maxCodeAttempts }
-            );
-            return res.status(400).json({ success: false, message: invalidCodeMessage });
-        }
-
-        const consumedCode = await db.executeRun(
-            'DELETE FROM EmailVerificationCodes WHERE email = @email AND code_hash = @codeHash AND expires_at > @now AND attempts < @maxAttempts',
-            {
-                email: gmail,
-                codeHash: verification.code_hash,
-                now: String(Date.now()),
-                maxAttempts: maxCodeAttempts
-            }
-        );
-        let consumedCount = consumedCode.changes;
-        if (typeof consumedCount !== 'number') consumedCount = consumedCode.rowCount;
-        if (typeof consumedCount !== 'number' && Array.isArray(consumedCode.rowsAffected)) {
-            consumedCount = consumedCode.rowsAffected.reduce((total, count) => total + count, 0);
-        }
-        if (consumedCount !== 1) {
-            return res.status(400).json({ success: false, message: invalidCodeMessage });
-        }
-
         const saltRounds = 10;
         const password_hash = await bcrypt.hash(password, saltRounds);
         await db.executeRun(
@@ -361,7 +368,7 @@ app.post('/api/auth/register', loginLimiter, async (req, res) => {
             { username, gmail, password_hash, fullName, role: 'Active User' }
         );
 
-        res.json({ success: true, message: 'Account created successfully! You can now log in.' });
+        res.json({ success: true, message: 'Account created successfully! You can now log in with your username.' });
 
     } catch (err) {
         console.error('Register error:', err);

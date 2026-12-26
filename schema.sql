@@ -34,6 +34,12 @@ BEGIN
 END
 GO
 
+IF COL_LENGTH('dbo.Users', 'recovery_key_hash') IS NULL
+BEGIN
+    ALTER TABLE dbo.Users ADD recovery_key_hash NVARCHAR(255) NULL;
+END
+GO
+
 IF NOT EXISTS (SELECT * FROM sys.indexes WHERE object_id = OBJECT_ID('Users') AND name = 'UX_Users_gmail')
 BEGIN
     CREATE UNIQUE INDEX UX_Users_gmail ON Users(gmail) WHERE gmail IS NOT NULL;
